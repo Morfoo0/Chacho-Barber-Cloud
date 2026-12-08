@@ -1,0 +1,99 @@
+Reglas de negocio - El Chacho Barber Spa
+Última actualización: 7 dic 2026
+Contexto y objetivo
+Sistema web administrativo para El Chacho Barber Spa que reemplaza a Fresha. Centraliza ingresos y egresos, comisiones, caja, inventario y reportes financieros. Los cortes se atienden sin cita y también con cita agendada por WhatsApp, que el equipo gestiona manualmente.
+Alcance de la versión inicial
+Incluido:
+• Clientes, con nombre y teléfono como campos obligatorios.
+• Cortes sin cita y citas agendadas por WhatsApp.
+• Comisiones y liquidación semanal de barberos.
+• Caja: turnos, apertura, cierre y corte diario.
+• Pago de cajeros.
+• Inventario y ventas de productos.
+• Reportes financieros e historial de operaciones.
+• Permisos por rol.
+• Generador de texto de confirmación para WhatsApp, para copiar y pegar.
+Fuera del alcance inicial:
+• Servicios de spa (pendiente de definir).
+• Envío automático de mensajes por WhatsApp.
+• Control de asistencia de barberos.
+• Orden de prioridad entre barberos.
+Comisiones de barberos
+Concepto
+Dueño
+Otros barberos (4)
+Corte grande ($170)
+100%: $170
+55%: $94
+Corte mediano ($100)
+100%: $100
+55%: $55
+Propinas
+100%
+100%
+Productos
+Sin comisión
+Sin comisión
+• La base es el precio del corte. Los descuentos casi nunca se aplican, pero el sistema debe permitirlos.
+• Los cortes pagados con tarjeta cuentan igual. La comisión de la terminal no se descuenta de la parte del barbero.
+• La comisión nace solo cuando el servicio está terminado y cobrado.
+• La parte del barbero se redondea a pesos enteros por corte.
+• Cada corte guarda el porcentaje y el importe usados, para que cambios futuros no alteren el histórico.
+Liquidación semanal de barberos
+La liquidación es semanal. Cada pago suma:
+• Los importes de comisión de los cortes del periodo.
+• Las propinas, que son 100% del barbero.
+• Los saldos pendientes a favor de la semana anterior.
+De ese total se descuentan los préstamos y recargas registrados. Los préstamos son pequeños y pueden descontarse al día o en la liquidación semanal.
+Los pendientes son montos chicos (por ejemplo, $5, $15 o $23). Son saldos a favor del barbero que se pagan en la siguiente liquidación. No son deudas.
+Cada pago registra fecha, periodo, importe y responsable.
+Pendiente de confirmar: el día de la semana en que se paga a los barberos.
+Pago de cajeros
+• Cajeras de lunes a sábado: $200 por día trabajado. Hay dos cajeras. Se pagan los sábados junto con la liquidación semanal.
+• Cajero de domingo: $300 por el domingo. Se paga el mismo día.
+• Los cajeros no cortan cabello y no generan comisión.
+Pendiente de confirmar: si el pago es por turno o por día completo.
+El turno registrado en el sistema sirve como comprobante de que el cajero trabajó.
+Turnos y caja
+• De lunes a sábado hay dos turnos: mañana y tarde. Los domingos hay un solo turno.
+• Solo hay un cajero activo a la vez.
+• Cada turno registra fondo inicial, efectivo de ventas, ventas con tarjeta, entrega de turno y cierre.
+• Las ventas con tarjeta se registran con su número de comprobante de terminal.
+• Al cierre, el efectivo se reparte en sobres: caja, barberos y productos. Los productos van en sobre separado y no se mezclan con el dinero de los barberos.
+• La diferencia de cuadre debe ser $0. Si no lo es, se registra el importe y el responsable.
+• Cada cierre diario tiene un folio. El formato del folio (por ejemplo, "L-02" o "D-01") está pendiente de confirmar.
+• Cada operación queda ligada al cajero que la realizó.
+Clientes y citas
+• Registro de cliente con nombre y teléfono como campos obligatorios. El resto de los datos es opcional.
+• La búsqueda por teléfono evita duplicar clientes.
+• No hay migración desde Fresha. Los clientes se van registrando conforme llegan.
+• Las citas llegan por WhatsApp. El equipo las registra con barbero, fecha, hora, servicio y costo.
+• Los cortes sin cita se registran directamente en caja: barbero, tipo de corte, precio y cobro.
+• Propuesta pendiente de confirmar: los barberos pueden eliminar citas, pero no modificarlas. La eliminación sería una cancelación lógica que guarda quién y cuándo la canceló.
+Mensajes de WhatsApp
+• El equipo envía los mensajes a los clientes. El cliente no consulta la agenda.
+• El sistema genera el texto de confirmación con barbero, horario, servicio y costo, listo para copiar y pegar.
+• El sistema no envía mensajes automáticamente.
+Pendientes de definir
+Tema
+Qué falta
+Pago de cajeros
+Confirmar si es por turno o por día completo.
+Día de pago a barberos
+Definir el día de la semana de la liquidación.
+Eliminación de citas
+Confirmar la propuesta de cancelación lógica.
+Spa
+Definir servicios, comisión y responsable.
+Folio diario
+Confirmar el significado de la letra y el número.
+Roles y permisos
+Formalizar roles, incluido el administrador.
+Stack tecnológico y base de datos
+• Frontend: Next.js con TypeScript y CSS tradicional. No se usa Tailwind.
+• Backend y base de datos: Supabase con PostgreSQL, Supabase Auth y Row Level Security (RLS).
+• Operaciones con lógica transaccional: funciones PostgreSQL y RPC.
+• La clave service_role nunca se expone al navegador.
+• Los permisos se validan en el servidor y en la base de datos, no solo en la interfaz.
+• Los montos usan tipos numéricos exactos, no flotantes. Los importes históricos se conservan.
+• Ya existe un proyecto de Supabase. La estructura definitiva de la base de datos todavía no se ha creado.
