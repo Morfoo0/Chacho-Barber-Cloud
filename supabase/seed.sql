@@ -1,0 +1,2 @@
+-- Datos semilla de Chacho Barber Cloud.
+-- Vacío intencionalmente: la base de datos se diseña en el Sprint 3.
