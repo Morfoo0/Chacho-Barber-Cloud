@@ -1,0 +1,8 @@
+# Finales de línea LF en todo el repositorio (coincide con "endOfLine": "lf" de Prettier),
+# sin importar la configuración core.autocrlf de cada equipo.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

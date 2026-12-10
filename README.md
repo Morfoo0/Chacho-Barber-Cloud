@@ -2,7 +2,13 @@
 
 Sistema web administrativo para **El Chacho Barber Spa**, que reemplaza a Fresha. Centraliza clientes, citas, comisiones, caja, inventario y reportes financieros.
 
-> Estado: **Sprint 1 — Configuración del entorno.** Todavía no hay funcionalidades de negocio ni tablas en la base de datos. Las reglas de negocio están en [`docs/reglas_negocio.md.txt`](docs/reglas_negocio.md.txt).
+> Estado: **Sprint 2 — Estructura y estándares de desarrollo.** Todavía no hay funcionalidades de negocio ni tablas en la base de datos.
+
+Documentación:
+
+- [Reglas de negocio](docs/reglas_negocio.md.txt)
+- [Convenciones de desarrollo](docs/convenciones.md)
+- [Flujo de Git](docs/flujo-git.md)
 
 ## Stack
 
@@ -10,6 +16,7 @@ Sistema web administrativo para **El Chacho Barber Spa**, que reemplaza a Fresha
 - CSS tradicional: estilos globales en `src/styles/` y CSS Modules por componente. **Sin Tailwind.**
 - [Supabase](https://supabase.com/): PostgreSQL, Supabase Auth y Row Level Security (RLS)
 - `@supabase/supabase-js` + `@supabase/ssr`
+- ESLint (`eslint-config-next`) y Prettier
 
 ## Requisitos
 
@@ -37,10 +44,10 @@ npm install
 
 2. Llena los valores desde el Dashboard de Supabase (**Project Settings → API Keys** / botón **Connect**):
 
-   | Variable | Valor |
-   | --- | --- |
-   | `NEXT_PUBLIC_SUPABASE_URL` | URL del proyecto, p. ej. `https://xxxx.supabase.co` |
-   | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Clave publishable (`sb_publishable_...`) |
+   | Variable                               | Valor                                               |
+   | -------------------------------------- | --------------------------------------------------- |
+   | `NEXT_PUBLIC_SUPABASE_URL`             | URL del proyecto, p. ej. `https://xxxx.supabase.co` |
+   | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Clave publishable (`sb_publishable_...`)            |
 
 `.env.local` está en `.gitignore` y **nunca** debe subirse al repositorio. La clave `service_role` / secret **no** va en este archivo ni en código que llegue al navegador.
 
@@ -52,13 +59,18 @@ npm run dev
 
 Abre <http://localhost:3000>.
 
-Otros scripts:
+Scripts disponibles:
 
-| Comando | Qué hace |
-| --- | --- |
-| `npm run build` | Compila para producción y valida TypeScript |
-| `npm run start` | Sirve la compilación de producción |
-| `npm run typecheck` | Solo revisa tipos (`tsc --noEmit`) |
+| Comando             | Qué hace                                             |
+| ------------------- | ---------------------------------------------------- |
+| `npm run dev`       | Servidor de desarrollo en <http://localhost:3000>    |
+| `npm run build`     | Compila para producción (también valida TypeScript)  |
+| `npm run start`     | Sirve la compilación de producción                   |
+| `npm run lint`      | Revisa el código con ESLint (reglas de Next.js y TS) |
+| `npm run format`    | Formatea todo el proyecto con Prettier               |
+| `npm run typecheck` | Solo revisa tipos (`tsc --noEmit`)                   |
+
+Antes de abrir un Pull Request deben pasar `lint`, `typecheck` y `build`. Ver [Flujo de Git](docs/flujo-git.md).
 
 ## Verificar la conexión con Supabase
 
@@ -81,16 +93,27 @@ La verificación inicializa el cliente de servidor y consulta el endpoint de sal
 
 ```
 src/
-  app/                    Rutas (App Router)
-    api/health/supabase/  Verificación temporal de conexión
-  lib/supabase/
-    env.ts                Lectura y validación de variables públicas
-    client.ts             Cliente para el navegador (Client Components)
-    server.ts             Cliente para el servidor (Server Components, Route Handlers, Server Actions)
-  styles/
-    globals.css           Estilos globales y variables CSS
+├── app/                    Rutas (App Router): páginas, layout, error.tsx, not-found.tsx
+│   └── api/health/supabase/  Verificación temporal de conexión con Supabase
+├── components/             Componentes reutilizables, sin lógica de negocio
+│   ├── ui/                 Button, Card, ErrorMessage
+│   ├── layout/             PageHeader
+│   ├── forms/              FormField
+│   └── tables/             (sprint posterior)
+├── lib/
+│   ├── supabase/           Clientes de Supabase (navegador y servidor) y variables de entorno
+│   ├── validations/        Validaciones puras: texto requerido, teléfono, montos
+│   └── utils/              AppError y conversión de errores, utilidades de CSS
+├── services/               Acceso a datos por módulo (a partir del Sprint 3)
+├── types/                  Tipos compartidos
+├── hooks/                  Hooks de React reutilizables
+└── styles/
+    └── globals.css         Variables CSS (colores, tipografía, espaciado) y estilos base
 supabase/
-  migrations/             Migraciones SQL (vacía hasta el Sprint 3)
-  seed.sql                Datos semilla (vacío)
-docs/                     Reglas de negocio
+├── migrations/             Migraciones SQL (vacía hasta el Sprint 3)
+└── seed.sql                Datos semilla (vacío)
+tests/                      Pruebas (framework pendiente)
+docs/                       Reglas de negocio, convenciones y flujo de Git
 ```
+
+Detalle de cada carpeta y reglas de nombres en [docs/convenciones.md](docs/convenciones.md).
