@@ -1,22 +1,60 @@
-/* Estilos globales de Chacho Barber Cloud. Sin Tailwind: CSS tradicional + CSS Modules. */
+/*
+ * Estilos globales de Chacho Barber Cloud.
+ * Sin Tailwind: variables CSS aquí y estilos de cada componente en su CSS Module.
+ * Usa siempre estas variables en los módulos en lugar de valores fijos.
+ */
 
 :root {
+  /* Colores: fondo y superficies */
   --color-bg: #f7f7f5;
   --color-surface: #ffffff;
+  --color-border: #e2e2de;
+
+  /* Colores: texto */
   --color-text: #1c1c1c;
   --color-text-muted: #5f5f5f;
-  --color-border: #e2e2de;
-  --color-primary: #1f3a5f;
+  --color-text-on-primary: #ffffff;
 
+  /* Colores: marca y acciones */
+  --color-primary: #1f3a5f;
+  --color-primary-hover: #172c48;
+  --color-secondary: #ffffff;
+  --color-secondary-hover: #f0f0ec;
+
+  /* Colores: estados */
+  --color-danger: #b42318;
+  --color-danger-bg: #fef3f2;
+  --color-success: #067647;
+  --color-success-bg: #ecfdf3;
+  --color-focus: #2e6bd6;
+
+  /* Tipografía */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font-size-sm: 0.875rem;
+  --font-size-md: 1rem;
+  --font-size-lg: 1.25rem;
+  --font-size-xl: 1.5rem;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 600;
+  --line-height: 1.5;
 
-  --radius: 8px;
+  /* Espaciado */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 1rem;
   --space-4: 1.5rem;
   --space-5: 2rem;
+  --space-6: 3rem;
+
+  /* Bordes y sombras */
+  --radius: 8px;
+  --radius-sm: 4px;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+
+  /* Layout */
+  --content-max-width: 1120px;
 }
 
 *,
@@ -34,9 +72,10 @@ body {
 body {
   min-height: 100vh;
   font-family: var(--font-sans);
+  font-size: var(--font-size-md);
   color: var(--color-text);
   background: var(--color-bg);
-  line-height: 1.5;
+  line-height: var(--line-height);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -47,4 +86,9 @@ a {
 code {
   font-family: var(--font-mono);
   font-size: 0.9em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }

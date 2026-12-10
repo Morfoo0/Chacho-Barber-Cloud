@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { getSupabaseEnv } from "./env";
-import "server-only"
+import "server-only";
 /**
  * Cliente de Supabase para el servidor (Server Components, Route Handlers
  * y Server Actions). Lee y escribe la sesión en cookies.
