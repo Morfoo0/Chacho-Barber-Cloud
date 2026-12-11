@@ -81,10 +81,11 @@ Efectivo esperado del día (se calcula; se congela en `daily_closings.expected_c
 ```
 opening_float del primer turno del día
 + Σ sale_payments (method = 'cash') de tickets pagados del día
-+ Σ tips (method = 'cash') de tickets pagados del día
 + Σ cash_movements de tipo 'income'
 − Σ cash_movements de los demás tipos
 ```
+
+Las propinas no se suman aparte: ya van dentro de `sale_payments`, porque un ticket se paga con Σ líneas − Σ descuentos + Σ propinas. (Corrección del Sprint 4: la versión anterior sumaba las propinas en efectivo dos veces.)
 
 > Si en la entrega de turno se retira parte del efectivo (y entonces debe restarse del esperado) depende de **[P12]**. Qué pasa con el efectivo de un ticket anulado depende de **[P32]**.
 
