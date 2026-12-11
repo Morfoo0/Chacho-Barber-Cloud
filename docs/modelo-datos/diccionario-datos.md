@@ -186,17 +186,18 @@ El conteo de efectivo y la diferencia de cuadre ya no están en el turno: el cua
 
 Entrega de turno de lunes a sábado: la cajera de la mañana deja una nota con el efectivo que entrega, y la cajera de la tarde verifica su fondo inicial. El domingo tiene un solo turno y no lleva entrega. Quién entrega y quién recibe se obtienen de `cash_shifts.cashier_id` de cada turno.
 
-| Columna              | Tipo          | Nulo | PK  | FK               | Restricción                                          | Descripción                                                 |
-| -------------------- | ------------- | ---- | --- | ---------------- | ---------------------------------------------------- | ----------------------------------------------------------- |
-| `id`                 | uuid          | No   | ✓   |                  |                                                      | Identificador.                                              |
-| `from_shift_id`      | uuid          | No   |     | `cash_shifts.id` | UNIQUE                                               | Turno que entrega (mañana).                                 |
-| `to_shift_id`        | uuid          | Sí   |     | `cash_shifts.id` | UNIQUE; `CHECK (to_shift_id <> from_shift_id)`       | Turno que recibe (tarde). Nulo hasta que la tarde verifica. |
-| `delivered_amount`   | numeric(12,2) | No   |     |                  | `CHECK (>= 0)`                                       | Efectivo que la mañana declara entregar.                    |
-| `handoff_note`       | text          | No   |     |                  | `CHECK (length(trim(handoff_note)) > 0)`             | Nota de entrega de la cajera de la mañana.                  |
-| `delivered_at`       | timestamptz   | No   |     |                  | DEFAULT `now()`                                      | Momento de la entrega.                                      |
-| `verified_amount`    | numeric(12,2) | Sí   |     |                  | `CHECK (>= 0)`                                       | Fondo que contó la cajera de la tarde.                      |
-| `verified_at`        | timestamptz   | Sí   |     |                  |                                                      | Momento de la verificación.                                 |
-| `verification_notes` | text          | Sí   |     |                  | Obligatorio si `verified_amount <> delivered_amount` | Explicación si lo contado no coincide con lo entregado.     |
+| Columna              | Tipo          | Nulo | PK  | FK               | Restricción                                          | Descripción                                                     |
+| -------------------- | ------------- | ---- | --- | ---------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
+| `id`                 | uuid          | No   | ✓   |                  |                                                      | Identificador.                                                  |
+| `from_shift_id`      | uuid          | No   |     | `cash_shifts.id` | UNIQUE                                               | Turno que entrega (mañana).                                     |
+| `to_shift_id`        | uuid          | Sí   |     | `cash_shifts.id` | UNIQUE; `CHECK (to_shift_id <> from_shift_id)`       | Turno que recibe (tarde). Nulo hasta que la tarde verifica.     |
+| `delivered_amount`   | numeric(12,2) | No   |     |                  | `CHECK (>= 0)`                                       | Efectivo que la mañana declara entregar.                        |
+| `handoff_note`       | text          | No   |     |                  | `CHECK (length(trim(handoff_note)) > 0)`             | Nota de entrega de la cajera de la mañana.                      |
+| `delivered_at`       | timestamptz   | No   |     |                  | DEFAULT `now()`                                      | Momento de la entrega.                                          |
+| `withdrawn_amount`   | numeric(12,2) | Sí   |     |                  | `CHECK (>= 0)`                                       | Efectivo retirado del cajón al entregar. Opcional. ⚠️ **[P12]** |
+| `verified_amount`    | numeric(12,2) | Sí   |     |                  | `CHECK (>= 0)`                                       | Fondo que contó la cajera de la tarde.                          |
+| `verified_at`        | timestamptz   | Sí   |     |                  |                                                      | Momento de la verificación.                                     |
+| `verification_notes` | text          | Sí   |     |                  | Obligatorio si `verified_amount <> delivered_amount` | Explicación si lo contado no coincide con lo entregado.         |
 
 Restricciones de tabla: `to_shift_id`, `verified_amount` y `verified_at` van juntos (los tres nulos o los tres con valor). Que el turno que entrega sea `morning`, el que recibe sea `afternoon` del mismo día, y que el `opening_float` de la tarde sea igual a `verified_amount`, se valida en la transacción de apertura. ⚠️ **[P12]**
 
@@ -236,7 +237,7 @@ Ticket de cobro. Un ticket puede tener cortes, productos o ambos. Un corte sin c
 | `void_reason`    | text        | Sí   |     |                   | Obligatorio y no vacío si `status = 'voided'`                              | Motivo de la anulación.                                                                                                                 |
 | `created_by`     | uuid        | No   |     | `profiles.id`     |                                                                            | Cajero que registró el ticket.                                                                                                          |
 
-Restricción de tabla: `(status = 'voided') = (voided_at IS NOT NULL AND voided_by IS NOT NULL AND length(trim(void_reason)) > 0)`. Un ticket solo pasa a `voided` desde `paid`, y nunca se borra (P18). Qué pasa con el dinero, los productos y la propina de un ticket anulado: ⚠️ **[P32]**.
+Restricción de tabla: `(status = 'voided') = (voided_at IS NOT NULL AND voided_by IS NOT NULL AND length(trim(void_reason)) > 0)`. Un ticket solo pasa a `voided` desde `paid`, y nunca se borra (P18). Qué pasa con el dinero, los productos y la propina de un ticket anulado: ⚠️ **[P32]**. La lógica de anulación (T5) no se implementa en las migraciones hasta resolver P32; solo existen las columnas y sus restricciones.
 
 ### `sale_items`
 
@@ -263,7 +264,7 @@ Descuento de una línea, registrado aparte del precio (P9). Solo el dueño puede
 | `sale_item_id`  | uuid          | No   |     | `sale_items.id` | UNIQUE                                      | Línea descontada (un descuento por línea).                                               |
 | `amount`        | numeric(12,2) | No   |     |                 | `CHECK (amount > 0)`; ≤ importe de la línea | Monto del descuento. El tope contra la línea se valida con trigger (está en otra tabla). |
 | `reason`        | text          | No   |     |                 | `CHECK (length(trim(reason)) > 0)`          | Motivo.                                                                                  |
-| `authorized_by` | uuid          | No   |     | `profiles.id`   | Debe tener rol `admin` (trigger)            | Quién autorizó: el dueño. ⚠️ **[P33]**                                                   |
+| `authorized_by` | uuid          | No   |     | `profiles.id`   | Debe tener rol `admin` (trigger)            | Quién autorizó: el dueño. ⚠️ **[P30]** **[P33]**                                         |
 | `authorized_at` | timestamptz   | No   |     |                 | DEFAULT `now()`                             | Momento de la autorización.                                                              |
 | `created_by`    | uuid          | No   |     | `profiles.id`   |                                             | Quién lo registró (normalmente el cajero del turno).                                     |
 
