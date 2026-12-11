@@ -112,7 +112,9 @@ begin
 
     insert into profiles (id, full_name) values
       ('e1000000-0000-4000-8000-000000000001', 'Dueño Test'),
-      ('e1000000-0000-4000-8000-000000000002', 'Cajera Test');
+      ('e1000000-0000-4000-8000-000000000002', 'Cajera Test')
+      -- Con la migración 0012 el trigger ya creó el perfil; aquí solo se asegura el nombre.
+      on conflict (id) do update set full_name = excluded.full_name;
 
     insert into profile_roles (profile_id, role_id)
     select 'e1000000-0000-4000-8000-000000000001', id from roles where code in ('admin', 'barber');

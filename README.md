@@ -2,7 +2,7 @@
 
 Sistema web administrativo para **El Chacho Barber Spa**, que reemplaza a Fresha. Centraliza clientes, citas, comisiones, caja, inventario y reportes financieros.
 
-> Estado: **Sprint 2 — Estructura y estándares de desarrollo.** Todavía no hay funcionalidades de negocio ni tablas en la base de datos.
+> Estado: **Sprint 5 — Autenticación.** Los empleados inician sesión con Supabase Auth y las rutas protegidas exigen sesión. Todavía no hay funcionalidades de negocio en la interfaz.
 
 Documentación:
 
@@ -57,7 +57,7 @@ npm install
 npm run dev
 ```
 
-Abre <http://localhost:3000>.
+Abre <http://localhost:3000>. Sin sesión, la app te lleva a `/login` (ver [Iniciar sesión](#iniciar-sesión)).
 
 Scripts disponibles:
 
@@ -87,31 +87,66 @@ Con el servidor corriendo y `.env.local` configurado, abre:
 - **Faltan variables** (HTTP 500, `"step": "client_init"`): revisa que exista `.env.local` y reinicia `npm run dev`.
 - **Error de conexión o clave** (HTTP 502, `"step": "connection"`): revisa la URL y la clave publishable.
 
-La verificación inicializa el cliente de servidor y consulta el endpoint de salud de Supabase Auth. No depende de ninguna tabla. Es temporal: se puede eliminar borrando `src/app/api/health/` (y el enlace en `src/app/page.tsx`).
+La verificación inicializa el cliente de servidor y consulta el endpoint de salud de Supabase Auth. No depende de ninguna tabla y no requiere sesión. Es temporal: se puede eliminar borrando `src/app/api/health/` y quitándola de `PUBLIC_PATHS` en `src/proxy.ts`.
+
+## Iniciar sesión
+
+No hay registro público: las cuentas las crea un administrador desde el panel de Supabase.
+
+### Crear un usuario de prueba (panel de Supabase)
+
+1. Abre el proyecto en el Dashboard de Supabase → **Authentication → Users**.
+2. Clic en **Add user → Create new user**.
+3. Escribe un correo y una contraseña de prueba (por ejemplo `cajera.prueba@example.com`) y marca **Auto Confirm User**, para que pueda entrar sin confirmar el correo.
+4. Clic en **Create user**.
+
+Si la migración `0012_perfil_automatico.sql` ya está aplicada, al crear el usuario se crea también su fila en `profiles` (con el nombre de `full_name` en los metadatos o, si no hay, la parte del correo antes de la `@`). Los **roles no se asignan solos**: se agregan en `profile_roles` cuando existan los permisos del Sprint 6.
+
+**Desactiva el registro público** en **Authentication → Sign In / Providers → Allow new users to sign up**. La app no tiene página de registro, pero mientras esa opción esté activa, cualquiera con la clave publicable podría crear una cuenta llamando directamente a la API de Supabase Auth.
+
+### Entrar y salir
+
+1. Con `npm run dev` corriendo, abre <http://localhost:3000/login>.
+2. Escribe el correo y la contraseña del usuario de prueba y pulsa **Iniciar sesión**. Entrarás a `/inicio`, que muestra tu correo.
+3. Para salir, pulsa **Cerrar sesión** en `/inicio`: vuelves a `/login`.
+
+Detalles:
+
+- Si el correo o la contraseña no coinciden, el mensaje es siempre **"Correo o contraseña incorrectos."**, sin indicar si la cuenta existe.
+- La sesión se guarda en cookies que administra `@supabase/ssr` (nunca en `localStorage`) y sobrevive a recargar la página. `src/proxy.ts` la refresca en cada petición.
+- Rutas públicas: `/login`, `/api/health/supabase`, `/_next/*` y archivos estáticos. Cualquier otra ruta sin sesión redirige a `/login`.
+- Cerrar sesión solo cierra la sesión de ese navegador, no la de otros dispositivos del mismo usuario.
+- Hasta el Sprint 6 (políticas RLS), un usuario con sesión **no puede leer tablas de negocio**: es lo esperado.
+- La recuperación de contraseña está fuera de este sprint; un administrador puede cambiarla desde **Authentication → Users**.
 
 ## Estructura
 
 ```
 src/
+├── proxy.ts                Refresca la sesión y protege rutas (antes middleware.ts)
 ├── app/                    Rutas (App Router): páginas, layout, error.tsx, not-found.tsx
+│   ├── login/              Inicio de sesión (página y Server Action)
+│   ├── (protegido)/        Rutas que exigen sesión; inicio/ es provisional
 │   └── api/health/supabase/  Verificación temporal de conexión con Supabase
 ├── components/             Componentes reutilizables, sin lógica de negocio
 │   ├── ui/                 Button, Card, ErrorMessage
 │   ├── layout/             PageHeader
-│   ├── forms/              FormField
+│   ├── forms/              FormField, LoginForm
 │   └── tables/             (sprint posterior)
 ├── lib/
 │   ├── supabase/           Clientes de Supabase (navegador y servidor) y variables de entorno
 │   ├── validations/        Validaciones puras: texto requerido, teléfono, montos
 │   └── utils/              AppError y conversión de errores, utilidades de CSS
-├── services/               Acceso a datos por módulo (a partir del Sprint 3)
+├── services/               Acceso a datos por módulo (auth.ts: inicio y cierre de sesión)
 ├── types/                  Tipos compartidos
 ├── hooks/                  Hooks de React reutilizables
 └── styles/
     └── globals.css         Variables CSS (colores, tipografía, espaciado) y estilos base
 supabase/
-├── migrations/             Migraciones SQL (vacía hasta el Sprint 3)
-└── seed.sql                Datos semilla (vacío)
+├── migrations/             Migraciones SQL (0001–0012)
+├── tests/database/         Pruebas pgTAP
+├── scripts/                Bloque de pruebas para el SQL Editor
+└── seed.sql                Datos de prueba ficticios
 tests/                      Pruebas (framework pendiente)
 docs/                       Reglas de negocio, convenciones y flujo de Git
 ```
