@@ -1,6 +1,6 @@
 # Diccionario de datos
 
-Diseño del Sprint 3. Las tablas se crean en el Sprint 4. Lo marcado con ⚠️ depende de una respuesta en [pendientes.md](pendientes.md) (el número entre corchetes, p. ej. **[P7]**, es la pregunta).
+Diseño del Sprint 3, actualizado en el Sprint 4 (2026-12-10) con las respuestas del dueño. Las tablas se crean con las migraciones del Sprint 4. Lo marcado con ⚠️ depende de una respuesta en [pendientes.md](pendientes.md) (el número entre corchetes, p. ej. **[P7]**, es la pregunta).
 
 ## Convenciones comunes
 
@@ -15,7 +15,7 @@ Diseño del Sprint 3. Las tablas se crean en el Sprint 4. Lo marcado con ⚠️ 
 | Teléfonos      | `char(10)` con `CHECK (phone ~ '^[0-9]{10}$')`: solo los 10 dígitos, como los normaliza `validatePhone`.                                                                   |
 | `created_at`   | `timestamptz NOT NULL DEFAULT now()` en todas las tablas. Se omite en las tablas de abajo para no repetir.                                                                 |
 | `updated_at`   | `timestamptz NOT NULL DEFAULT now()`, actualizado por trigger, solo en tablas de catálogo y en `appointments`.                                                             |
-| Autoría        | `created_by`, `updated_by`, `cancelled_by`, `closed_by`, `paid_by` → `profiles.id`.                                                                                        |
+| Autoría        | `created_by`, `updated_by`, `cancelled_by`, `voided_by`, `closed_by`, `paid_by` → `profiles.id`.                                                                           |
 | Borrado        | No hay borrado físico en tablas operativas. Los catálogos se desactivan con `is_active`; las citas y los tickets se cancelan con estado. Las FK usan `ON DELETE RESTRICT`. |
 
 Abreviaturas de las tablas: **Nulo** = admite `NULL`; **PK** = llave primaria; **FK** = llave foránea (tabla referida).
@@ -26,7 +26,7 @@ Abreviaturas de las tablas: **Nulo** = admite `NULL`; **PK** = llave primaria; *
 
 ### `roles`
 
-Catálogo de roles de acceso. Valores propuestos: `admin`, `manager` (encargado), `cashier`, `barber`. ⚠️ **[P5]**
+Catálogo de roles de acceso. Valores propuestos: `admin`, `manager` (encargado), `cashier`, `barber`. Una persona puede tener varios roles (ver `profile_roles`). ⚠️ **[P30]** (lista definitiva y permisos del encargado)
 
 | Columna       | Tipo | Nulo | PK  | FK  | Restricción                          | Descripción                             |
 | ------------- | ---- | ---- | --- | --- | ------------------------------------ | --------------------------------------- |
@@ -44,9 +44,23 @@ Persona del equipo con acceso al sistema. Relación 1:1 con `auth.users` de Supa
 | `id`         | uuid        | No   | ✓   | `auth.users.id` | `ON DELETE RESTRICT`                  | Mismo id que el usuario de Supabase Auth.                     |
 | `full_name`  | text        | No   |     |                 | `CHECK (length(trim(full_name)) > 0)` | Nombre completo.                                              |
 | `phone`      | char(10)    | Sí   |     |                 | Formato de 10 dígitos                 | Teléfono de contacto.                                         |
-| `role_id`    | uuid        | No   |     | `roles.id`      |                                       | Rol de acceso (uno por persona). ⚠️ **[P5]**                  |
 | `is_active`  | boolean     | No   |     |                 | DEFAULT `true`                        | Se desactiva cuando la persona deja de trabajar; no se borra. |
 | `updated_at` | timestamptz | No   |     |                 |                                       | Última modificación.                                          |
+
+Los roles ya no son una columna de `profiles`: están en `profile_roles`.
+
+### `profile_roles`
+
+Roles de cada persona (relación N:M entre `profiles` y `roles`). Ejemplo: el dueño tiene `admin` y `barber`.
+
+| Columna      | Tipo | Nulo | PK  | FK            | Restricción                      | Descripción                                                             |
+| ------------ | ---- | ---- | --- | ------------- | -------------------------------- | ----------------------------------------------------------------------- |
+| `id`         | uuid | No   | ✓   |               |                                  | Identificador.                                                          |
+| `profile_id` | uuid | No   |     | `profiles.id` | UNIQUE (`profile_id`, `role_id`) | Persona.                                                                |
+| `role_id`    | uuid | No   |     | `roles.id`    |                                  | Rol asignado.                                                           |
+| `created_by` | uuid | Sí   |     | `profiles.id` |                                  | Quién asignó el rol. Nulo solo para el primer administrador (arranque). |
+
+Toda persona activa debe tener al menos un rol; se valida en la operación de alta de usuario.
 
 ---
 
@@ -54,14 +68,14 @@ Persona del equipo con acceso al sistema. Relación 1:1 con `auth.users` de Supa
 
 ### `customers`
 
-| Columna      | Tipo        | Nulo | PK  | FK            | Restricción                               | Descripción                                                                             |
-| ------------ | ----------- | ---- | --- | ------------- | ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `id`         | uuid        | No   | ✓   |               |                                           | Identificador.                                                                          |
-| `full_name`  | text        | No   |     |               | `CHECK (length(trim(full_name)) > 0)`     | Nombre (obligatorio por regla).                                                         |
-| `phone`      | char(10)    | No   |     |               | Formato de 10 dígitos; UNIQUE ⚠️ **[P6]** | Teléfono normalizado (obligatorio por regla). Clave de búsqueda para evitar duplicados. |
-| `notes`      | text        | Sí   |     |               |                                           | Notas libres. Otros datos opcionales se agregan cuando se definan. ⚠️ **[P7]**          |
-| `created_by` | uuid        | No   |     | `profiles.id` |                                           | Quién registró al cliente.                                                              |
-| `updated_at` | timestamptz | No   |     |               |                                           | Última modificación.                                                                    |
+| Columna      | Tipo        | Nulo | PK  | FK            | Restricción                           | Descripción                                                                                          |
+| ------------ | ----------- | ---- | --- | ------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `id`         | uuid        | No   | ✓   |               |                                       | Identificador.                                                                                       |
+| `full_name`  | text        | No   |     |               | `CHECK (length(trim(full_name)) > 0)` | Nombre (obligatorio por regla).                                                                      |
+| `phone`      | char(10)    | No   |     |               | Formato de 10 dígitos; UNIQUE         | Teléfono normalizado (obligatorio por regla). Único por cliente (confirmado, P6). Clave de búsqueda. |
+| `notes`      | text        | Sí   |     |               |                                       | Notas libres. Otros datos opcionales se agregan cuando se definan. ⚠️ **[P7]**                       |
+| `created_by` | uuid        | No   |     | `profiles.id` |                                       | Quién registró al cliente.                                                                           |
+| `updated_at` | timestamptz | No   |     |               |                                       | Última modificación.                                                                                 |
 
 ---
 
@@ -132,42 +146,60 @@ Restricción de tabla: `CHECK ((status = 'cancelled') = (cancelled_at IS NOT NUL
 
 Día de operación y su corte diario con folio. Se crea al abrir el primer turno del día.
 
-| Columna                    | Tipo          | Nulo | PK  | FK            | Restricción                                             | Descripción                                                                |
-| -------------------------- | ------------- | ---- | --- | ------------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `id`                       | uuid          | No   | ✓   |               |                                                         | Identificador.                                                             |
-| `business_date`            | date          | No   |     |               | UNIQUE                                                  | Día de negocio. ⚠️ **[P24]** (zona horaria)                                |
-| `folio`                    | text          | Sí   |     |               | UNIQUE                                                  | Folio del corte diario; se asigna al cerrar. ⚠️ **[P4]** (formato)         |
-| `status`                   | text          | No   |     |               | `CHECK (status IN ('open','closed'))`; DEFAULT `'open'` | Estado del día.                                                            |
-| `envelope_register_amount` | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo en el sobre de caja. ⚠️ **[P11]**                                 |
-| `envelope_barbers_amount`  | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo en el sobre de barberos. ⚠️ **[P11]**                             |
-| `envelope_products_amount` | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo en el sobre de productos (separado del de barberos). ⚠️ **[P11]** |
-| `closed_at`                | timestamptz   | Sí   |     |               |                                                         | Momento del cierre.                                                        |
-| `closed_by`                | uuid          | Sí   |     | `profiles.id` |                                                         | Quién hizo el cierre.                                                      |
-| `notes`                    | text          | Sí   |     |               |                                                         | Observaciones.                                                             |
+| Columna                     | Tipo          | Nulo | PK  | FK            | Restricción                                             | Descripción                                                                |
+| --------------------------- | ------------- | ---- | --- | ------------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `id`                        | uuid          | No   | ✓   |               |                                                         | Identificador.                                                             |
+| `business_date`             | date          | No   |     |               | UNIQUE                                                  | Día de negocio. ⚠️ **[P24]** (zona horaria)                                |
+| `folio`                     | text          | Sí   |     |               | UNIQUE                                                  | Folio del corte diario; se asigna al cerrar. ⚠️ **[P4]** (formato)         |
+| `status`                    | text          | No   |     |               | `CHECK (status IN ('open','closed'))`; DEFAULT `'open'` | Estado del día.                                                            |
+| `envelope_register_amount`  | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo en el sobre de caja. ⚠️ **[P31]**                                 |
+| `envelope_barbers_amount`   | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo en el sobre de barberos. ⚠️ **[P31]**                             |
+| `envelope_products_amount`  | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo en el sobre de productos (separado del de barberos). ⚠️ **[P31]** |
+| `expected_cash_snapshot`    | numeric(12,2) | Sí   |     |               |                                                         | Efectivo esperado del día, calculado al cerrar (copia del cuadre).         |
+| `counted_cash`              | numeric(12,2) | Sí   |     |               | `CHECK (>= 0)`                                          | Efectivo contado al cierre del día.                                        |
+| `difference_responsible_id` | uuid          | Sí   |     | `profiles.id` | Obligatorio si `counted_cash <> expected_cash_snapshot` | Responsable de la diferencia de cuadre.                                    |
+| `difference_notes`          | text          | Sí   |     |               | Obligatorio si hay diferencia                           | Explicación de la diferencia.                                              |
+| `closed_at`                 | timestamptz   | Sí   |     |               |                                                         | Momento del cierre.                                                        |
+| `closed_by`                 | uuid          | Sí   |     | `profiles.id` |                                                         | Quién hizo el cierre.                                                      |
+| `notes`                     | text          | Sí   |     |               |                                                         | Observaciones.                                                             |
 
-Restricción de tabla: si `status = 'closed'`, entonces `folio`, `closed_at`, `closed_by` y los tres sobres son obligatorios.
+Restricciones de tabla: si `status = 'closed'`, entonces `folio`, `closed_at`, `closed_by`, `expected_cash_snapshot`, `counted_cash` y los tres sobres son obligatorios. El **cuadre es diario** (P11): la diferencia (`counted_cash - expected_cash_snapshot`) no se guarda; si no es cero, se exigen responsable y explicación. ⚠️ **[P31]** (qué va en cada sobre)
 
 ### `cash_shifts`
 
 Turno de caja. Lunes a sábado: `morning` y `afternoon`; domingo: `sunday` (turno único).
 
-| Columna                     | Tipo          | Nulo | PK  | FK                  | Restricción                                                                         | Descripción                                                                                 |
-| --------------------------- | ------------- | ---- | --- | ------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `id`                        | uuid          | No   | ✓   |                     |                                                                                     | Identificador.                                                                              |
-| `daily_closing_id`          | uuid          | No   |     | `daily_closings.id` | UNIQUE (`daily_closing_id`, `shift_type`)                                           | Día al que pertenece.                                                                       |
-| `cashier_id`                | uuid          | No   |     | `profiles.id`       |                                                                                     | Cajero del turno. Todas las operaciones del turno quedan ligadas a él.                      |
-| `shift_type`                | text          | No   |     |                     | `CHECK (shift_type IN ('morning','afternoon','sunday'))`                            | Tipo de turno. Coherencia con el día de la semana: se valida en la transacción de apertura. |
-| `status`                    | text          | No   |     |                     | `CHECK (status IN ('open','closed'))`; índice único parcial `WHERE status = 'open'` | Solo un turno abierto a la vez (un solo cajero activo).                                     |
-| `opened_at`                 | timestamptz   | No   |     |                     | DEFAULT `now()`                                                                     | Apertura.                                                                                   |
-| `opening_float`             | numeric(12,2) | No   |     |                     | `CHECK (>= 0)`                                                                      | Fondo inicial. ⚠️ **[P12]**                                                                 |
-| `closed_at`                 | timestamptz   | Sí   |     |                     |                                                                                     | Cierre.                                                                                     |
-| `counted_cash`              | numeric(12,2) | Sí   |     |                     | `CHECK (>= 0)`                                                                      | Efectivo contado al cerrar.                                                                 |
-| `expected_cash_snapshot`    | numeric(12,2) | Sí   |     |                     |                                                                                     | Efectivo esperado calculado al cerrar (copia del cuadre).                                   |
-| `handover_amount`           | numeric(12,2) | Sí   |     |                     | `CHECK (>= 0)`                                                                      | Entrega de turno. ⚠️ **[P12]**                                                              |
-| `difference_responsible_id` | uuid          | Sí   |     | `profiles.id`       | Obligatorio si `counted_cash <> expected_cash_snapshot`                             | Responsable de la diferencia de cuadre.                                                     |
-| `difference_notes`          | text          | Sí   |     |                     |                                                                                     | Explicación de la diferencia.                                                               |
+| Columna            | Tipo          | Nulo | PK  | FK                  | Restricción                                                                         | Descripción                                                                                     |
+| ------------------ | ------------- | ---- | --- | ------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `id`               | uuid          | No   | ✓   |                     |                                                                                     | Identificador.                                                                                  |
+| `daily_closing_id` | uuid          | No   |     | `daily_closings.id` | UNIQUE (`daily_closing_id`, `shift_type`)                                           | Día al que pertenece.                                                                           |
+| `cashier_id`       | uuid          | No   |     | `profiles.id`       |                                                                                     | Cajero del turno. Todas las operaciones del turno quedan ligadas a él.                          |
+| `shift_type`       | text          | No   |     |                     | `CHECK (shift_type IN ('morning','afternoon','sunday'))`                            | Tipo de turno. Coherencia con el día de la semana: se valida en la transacción de apertura.     |
+| `status`           | text          | No   |     |                     | `CHECK (status IN ('open','closed'))`; índice único parcial `WHERE status = 'open'` | Solo un turno abierto a la vez (un solo cajero activo).                                         |
+| `opened_at`        | timestamptz   | No   |     |                     | DEFAULT `now()`                                                                     | Apertura.                                                                                       |
+| `opening_float`    | numeric(12,2) | No   |     |                     | `CHECK (>= 0)`                                                                      | Fondo inicial. En el turno de la tarde es el monto verificado en `shift_handoffs`. ⚠️ **[P12]** |
+| `closed_at`        | timestamptz   | Sí   |     |                     | Obligatorio si `status = 'closed'`                                                  | Cierre.                                                                                         |
 
-Restricciones de tabla: si `status = 'closed'`, `closed_at`, `counted_cash` y `expected_cash_snapshot` son obligatorios. La diferencia (`counted_cash - expected_cash_snapshot`) no se guarda: se calcula de esas dos columnas.
+El conteo de efectivo y la diferencia de cuadre ya no están en el turno: el cuadre es diario (`daily_closings`) y el paso de mañana a tarde queda en `shift_handoffs`.
+
+### `shift_handoffs`
+
+Entrega de turno de lunes a sábado: la cajera de la mañana deja una nota con el efectivo que entrega, y la cajera de la tarde verifica su fondo inicial. El domingo tiene un solo turno y no lleva entrega. Quién entrega y quién recibe se obtienen de `cash_shifts.cashier_id` de cada turno.
+
+| Columna              | Tipo          | Nulo | PK  | FK               | Restricción                                          | Descripción                                                     |
+| -------------------- | ------------- | ---- | --- | ---------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
+| `id`                 | uuid          | No   | ✓   |                  |                                                      | Identificador.                                                  |
+| `from_shift_id`      | uuid          | No   |     | `cash_shifts.id` | UNIQUE                                               | Turno que entrega (mañana).                                     |
+| `to_shift_id`        | uuid          | Sí   |     | `cash_shifts.id` | UNIQUE; `CHECK (to_shift_id <> from_shift_id)`       | Turno que recibe (tarde). Nulo hasta que la tarde verifica.     |
+| `delivered_amount`   | numeric(12,2) | No   |     |                  | `CHECK (>= 0)`                                       | Efectivo que la mañana declara entregar.                        |
+| `handoff_note`       | text          | No   |     |                  | `CHECK (length(trim(handoff_note)) > 0)`             | Nota de entrega de la cajera de la mañana.                      |
+| `delivered_at`       | timestamptz   | No   |     |                  | DEFAULT `now()`                                      | Momento de la entrega.                                          |
+| `withdrawn_amount`   | numeric(12,2) | Sí   |     |                  | `CHECK (>= 0)`                                       | Efectivo retirado del cajón al entregar. Opcional. ⚠️ **[P12]** |
+| `verified_amount`    | numeric(12,2) | Sí   |     |                  | `CHECK (>= 0)`                                       | Fondo que contó la cajera de la tarde.                          |
+| `verified_at`        | timestamptz   | Sí   |     |                  |                                                      | Momento de la verificación.                                     |
+| `verification_notes` | text          | Sí   |     |                  | Obligatorio si `verified_amount <> delivered_amount` | Explicación si lo contado no coincide con lo entregado.         |
+
+Restricciones de tabla: `to_shift_id`, `verified_amount` y `verified_at` van juntos (los tres nulos o los tres con valor). Que el turno que entrega sea `morning`, el que recibe sea `afternoon` del mismo día, y que el `opening_float` de la tarde sea igual a `verified_amount`, se valida en la transacción de apertura. ⚠️ **[P12]**
 
 ### `cash_movements`
 
@@ -190,33 +222,51 @@ Entradas y salidas de efectivo que **no** son cobros de tickets (los cobros est�
 
 Ticket de cobro. Un ticket puede tener cortes, productos o ambos. Un corte sin cita es un ticket sin `appointment_id`.
 
-| Columna          | Tipo        | Nulo | PK  | FK                | Restricción                                                       | Descripción                                                                                            |
-| ---------------- | ----------- | ---- | --- | ----------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `id`             | uuid        | No   | ✓   |                   |                                                                   | Identificador.                                                                                         |
-| `cash_shift_id`  | uuid        | No   |     | `cash_shifts.id`  |                                                                   | Turno (y cajero) en que se registró.                                                                   |
-| `customer_id`    | uuid        | Sí   |     | `customers.id`    |                                                                   | Cliente, si se registró. ⚠️ **[P8]**                                                                   |
-| `appointment_id` | uuid        | Sí   |     | `appointments.id` | UNIQUE                                                            | Cita que se cobra, si existe. Nulo en cortes sin cita (flujo principal).                               |
-| `status`         | text        | No   |     |                   | `CHECK (status IN ('open','paid','cancelled'))`; DEFAULT `'open'` | `open`: en proceso; `paid`: terminado y cobrado; `cancelled`: descartado antes de cobrar. ⚠️ **[P18]** |
-| `paid_at`        | timestamptz | Sí   |     |                   | Obligatorio si `status = 'paid'`                                  | Momento del cobro; ahí nace la comisión.                                                               |
-| `cancelled_at`   | timestamptz | Sí   |     |                   | Obligatorio si `status = 'cancelled'`                             | Cancelación.                                                                                           |
-| `cancelled_by`   | uuid        | Sí   |     | `profiles.id`     | Obligatorio si `status = 'cancelled'`                             | Quién canceló.                                                                                         |
-| `created_by`     | uuid        | No   |     | `profiles.id`     |                                                                   | Cajero que registró el ticket.                                                                         |
+| Columna          | Tipo        | Nulo | PK  | FK                | Restricción                                                                | Descripción                                                                                                                             |
+| ---------------- | ----------- | ---- | --- | ----------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | uuid        | No   | ✓   |                   |                                                                            | Identificador.                                                                                                                          |
+| `cash_shift_id`  | uuid        | No   |     | `cash_shifts.id`  |                                                                            | Turno (y cajero) en que se registró.                                                                                                    |
+| `customer_id`    | uuid        | Sí   |     | `customers.id`    |                                                                            | Cliente, si se registró. ⚠️ **[P8]**                                                                                                    |
+| `appointment_id` | uuid        | Sí   |     | `appointments.id` | UNIQUE                                                                     | Cita que se cobra, si existe. Nulo en cortes sin cita (flujo principal).                                                                |
+| `status`         | text        | No   |     |                   | `CHECK (status IN ('open','paid','cancelled','voided'))`; DEFAULT `'open'` | `open`: en proceso; `paid`: terminado y cobrado (activo); `cancelled`: descartado antes de cobrar; `voided`: cobrado y después anulado. |
+| `paid_at`        | timestamptz | Sí   |     |                   | Obligatorio si `status IN ('paid','voided')`                               | Momento del cobro; ahí nace la comisión.                                                                                                |
+| `cancelled_at`   | timestamptz | Sí   |     |                   | Obligatorio si `status = 'cancelled'`                                      | Cancelación.                                                                                                                            |
+| `cancelled_by`   | uuid        | Sí   |     | `profiles.id`     | Obligatorio si `status = 'cancelled'`                                      | Quién canceló.                                                                                                                          |
+| `voided_at`      | timestamptz | Sí   |     |                   | Obligatorio si `status = 'voided'`                                         | Momento de la anulación.                                                                                                                |
+| `voided_by`      | uuid        | Sí   |     | `profiles.id`     | Obligatorio si `status = 'voided'`                                         | Quién anuló. ⚠️ **[P32]** (quién puede hacerlo)                                                                                         |
+| `void_reason`    | text        | Sí   |     |                   | Obligatorio y no vacío si `status = 'voided'`                              | Motivo de la anulación.                                                                                                                 |
+| `created_by`     | uuid        | No   |     | `profiles.id`     |                                                                            | Cajero que registró el ticket.                                                                                                          |
+
+Restricción de tabla: `(status = 'voided') = (voided_at IS NOT NULL AND voided_by IS NOT NULL AND length(trim(void_reason)) > 0)`. Un ticket solo pasa a `voided` desde `paid`, y nunca se borra (P18). Qué pasa con el dinero, los productos y la propina de un ticket anulado: ⚠️ **[P32]**. La lógica de anulación (T5) no se implementa en las migraciones hasta resolver P32; solo existen las columnas y sus restricciones.
 
 ### `sale_items`
 
-| Columna           | Tipo          | Nulo | PK  | FK            | Restricción                                                                            | Descripción                                                     |
-| ----------------- | ------------- | ---- | --- | ------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `id`              | uuid          | No   | ✓   |               |                                                                                        | Identificador.                                                  |
-| `sale_id`         | uuid          | No   |     | `sales.id`    |                                                                                        | Ticket.                                                         |
-| `item_type`       | text          | No   |     |               | `CHECK (item_type IN ('service','product'))`                                           | Corte o producto.                                               |
-| `service_id`      | uuid          | Sí   |     | `services.id` | Obligatorio si `service`, nulo si `product`                                            | Servicio.                                                       |
-| `product_id`      | uuid          | Sí   |     | `products.id` | Obligatorio si `product`, nulo si `service`                                            | Producto.                                                       |
-| `barber_id`       | uuid          | Sí   |     | `barbers.id`  | Obligatorio si `service`, nulo si `product`                                            | Barbero que hizo el corte. Los productos no tienen comisión.    |
-| `quantity`        | integer       | No   |     |               | `CHECK (quantity > 0)`; `= 1` si `service`                                             | Cantidad. Un corte por línea para tener una comisión por corte. |
-| `unit_price`      | numeric(12,2) | No   |     |               | `CHECK (unit_price >= 0)`                                                              | Precio del catálogo al momento de la venta (copia histórica).   |
-| `discount_amount` | numeric(12,2) | No   |     |               | DEFAULT 0; `CHECK (discount_amount >= 0 AND discount_amount <= unit_price * quantity)` | Descuento de la línea. ⚠️ **[P9]**                              |
+| Columna      | Tipo          | Nulo | PK  | FK            | Restricción                                  | Descripción                                                                                                 |
+| ------------ | ------------- | ---- | --- | ------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id`         | uuid          | No   | ✓   |               |                                              | Identificador.                                                                                              |
+| `sale_id`    | uuid          | No   |     | `sales.id`    |                                              | Ticket.                                                                                                     |
+| `item_type`  | text          | No   |     |               | `CHECK (item_type IN ('service','product'))` | Corte o producto.                                                                                           |
+| `service_id` | uuid          | Sí   |     | `services.id` | Obligatorio si `service`, nulo si `product`  | Servicio.                                                                                                   |
+| `product_id` | uuid          | Sí   |     | `products.id` | Obligatorio si `product`, nulo si `service`  | Producto.                                                                                                   |
+| `barber_id`  | uuid          | Sí   |     | `barbers.id`  | Obligatorio si `service`, nulo si `product`  | Barbero que hizo el corte. Los productos no tienen comisión.                                                |
+| `quantity`   | integer       | No   |     |               | `CHECK (quantity > 0)`; `= 1` si `service`   | Cantidad. Un corte por línea para tener una comisión por corte.                                             |
+| `unit_price` | numeric(12,2) | No   |     |               | `CHECK (unit_price >= 0)`                    | Precio del catálogo al momento de la venta, **sin descuento** (copia histórica). Es la base de la comisión. |
 
-El importe de la línea (`unit_price * quantity - discount_amount`) se calcula; no se guarda.
+El importe de la línea (`unit_price * quantity - sale_discounts.amount`) se calcula; no se guarda. El descuento ya no es una columna de la línea: está en `sale_discounts`.
+
+### `sale_discounts`
+
+Descuento de una línea, registrado aparte del precio (P9). Solo el dueño puede autorizarlo. No cambia la comisión, que se calcula sobre el precio sin descuento.
+
+| Columna         | Tipo          | Nulo | PK  | FK              | Restricción                                 | Descripción                                                                              |
+| --------------- | ------------- | ---- | --- | --------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `id`            | uuid          | No   | ✓   |                 |                                             | Identificador.                                                                           |
+| `sale_item_id`  | uuid          | No   |     | `sale_items.id` | UNIQUE                                      | Línea descontada (un descuento por línea).                                               |
+| `amount`        | numeric(12,2) | No   |     |                 | `CHECK (amount > 0)`; ≤ importe de la línea | Monto del descuento. El tope contra la línea se valida con trigger (está en otra tabla). |
+| `reason`        | text          | No   |     |                 | `CHECK (length(trim(reason)) > 0)`          | Motivo.                                                                                  |
+| `authorized_by` | uuid          | No   |     | `profiles.id`   | Debe tener rol `admin` (trigger)            | Quién autorizó: el dueño. ⚠️ **[P30]** **[P33]**                                         |
+| `authorized_at` | timestamptz   | No   |     |                 | DEFAULT `now()`                             | Momento de la autorización.                                                              |
+| `created_by`    | uuid          | No   |     | `profiles.id`   |                                             | Quién lo registró (normalmente el cajero del turno).                                     |
 
 ### `sale_payments`
 
@@ -228,7 +278,7 @@ El importe de la línea (`unit_price * quantity - discount_amount`) se calcula; 
 | `amount`           | numeric(12,2) | No   |     |            | `CHECK (amount > 0)`                  | Importe pagado con esta forma.        |
 | `terminal_voucher` | text          | Sí   |     |            | Obligatorio si `card`, nulo si `cash` | Número de comprobante de la terminal. |
 
-Al cobrar se valida que la suma de pagos sea igual a la suma de líneas más las propinas del ticket.
+Al cobrar se valida que la suma de pagos sea igual a la suma de líneas, menos los descuentos, más las propinas del ticket.
 
 ### `tips`
 
@@ -247,17 +297,21 @@ Al cobrar se valida que la suma de pagos sea igual a la suma de líneas más las
 
 ### `commissions`
 
-Una fila por corte cobrado. Se crea en la misma transacción que marca el ticket como `paid`.
+Libro de comisiones: una fila `earned` por corte cobrado, creada en la misma transacción que marca el ticket como `paid`. Si el ticket se anula, se agrega una fila `reversal` con el importe en negativo; la fila original **nunca se borra ni se modifica** (P18).
 
-| Columna           | Tipo          | Nulo | PK  | FK                      | Restricción                                      | Descripción                                                            |
-| ----------------- | ------------- | ---- | --- | ----------------------- | ------------------------------------------------ | ---------------------------------------------------------------------- |
-| `id`              | uuid          | No   | ✓   |                         |                                                  | Identificador.                                                         |
-| `sale_item_id`    | uuid          | No   |     | `sale_items.id`         | UNIQUE                                           | Línea de servicio que la generó. El barbero es `sale_items.barber_id`. |
-| `base_amount`     | numeric(12,2) | No   |     |                         | `CHECK (base_amount >= 0)`                       | Base usada: el precio del corte. ⚠️ **[P9]** (con o sin descuento)     |
-| `commission_rate` | numeric(5,2)  | No   |     |                         | `CHECK (commission_rate BETWEEN 0 AND 100)`      | Porcentaje usado (copia de `barbers.commission_rate`).                 |
-| `amount`          | numeric(12,2) | No   |     |                         | `CHECK (amount >= 0 AND amount = round(amount))` | Parte del barbero, en pesos enteros. ⚠️ **[P26]** (redondeo)           |
-| `earned_at`       | timestamptz   | No   |     |                         |                                                  | Momento en que nació (igual a `sales.paid_at`).                        |
-| `settlement_id`   | uuid          | Sí   |     | `barber_settlements.id` |                                                  | Liquidación en que se pagó; nulo = pendiente de pago.                  |
+| Columna                  | Tipo          | Nulo | PK  | FK                      | Restricción                                                                | Descripción                                                                                             |
+| ------------------------ | ------------- | ---- | --- | ----------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `id`                     | uuid          | No   | ✓   |                         |                                                                            | Identificador.                                                                                          |
+| `sale_item_id`           | uuid          | No   |     | `sale_items.id`         | UNIQUE (`sale_item_id`, `entry_type`)                                      | Línea de servicio. El barbero es `sale_items.barber_id`. Máximo una comisión y una reversión por línea. |
+| `entry_type`             | text          | No   |     |                         | `CHECK (entry_type IN ('earned','reversal'))`; DEFAULT `'earned'`          | `earned`: comisión ganada; `reversal`: reversión por anulación.                                         |
+| `reverses_commission_id` | uuid          | Sí   |     | `commissions.id`        | UNIQUE; obligatorio si y solo si `entry_type = 'reversal'`                 | Comisión que se revierte.                                                                               |
+| `base_amount`            | numeric(12,2) | No   |     |                         | `CHECK (base_amount >= 0)`                                                 | Base usada: el **precio del corte sin descuento** (`sale_items.unit_price`), confirmado en P9.          |
+| `commission_rate`        | numeric(5,2)  | No   |     |                         | `CHECK (commission_rate BETWEEN 0 AND 100)`                                | Porcentaje usado (copia de `barbers.commission_rate`).                                                  |
+| `amount`                 | numeric(12,2) | No   |     |                         | `CHECK (amount = round(amount))`; `>= 0` si `earned`, `<= 0` si `reversal` | Parte del barbero, en pesos enteros; negativa en la reversión. ⚠️ **[P26]** (redondeo)                  |
+| `earned_at`              | timestamptz   | No   |     |                         |                                                                            | Momento en que nació (`sales.paid_at`, o `sales.voided_at` en la reversión).                            |
+| `settlement_id`          | uuid          | Sí   |     | `barber_settlements.id` |                                                                            | Liquidación en que se pagó o descontó; nulo = pendiente.                                                |
+
+Si la comisión original ya se pagó en una liquidación, la reversión queda pendiente y se descuenta en la siguiente.
 
 ### `barber_settlements`
 
@@ -275,17 +329,17 @@ Liquidación semanal. Su total se obtiene de las filas ligadas.
 | `cash_movement_id` | uuid          | Sí   |     | `cash_movements.id` | UNIQUE                                                                                            | Salida de efectivo con que se pagó. ⚠️ **[P22]** |
 | `notes`            | text          | Sí   |     |                     |                                                                                                   | Observaciones.                                   |
 
-Total a pagar = Σ `commissions.amount` + Σ `tips.amount` + Σ `barber_pending_balances.amount` (aplicados) − Σ `barber_deductions.amount`, de las filas con este `settlement_id` (o `applied_settlement_id`). Si `paid_amount` es menor que el total, la diferencia se registra como un nuevo saldo pendiente con `origin_settlement_id` = esta liquidación.
+Total a pagar = Σ `commissions.amount` (incluye reversiones en negativo) + Σ `tips.amount` + Σ `barber_pending_balances.amount` (aplicados) − Σ `barber_deductions.amount`, de las filas con este `settlement_id` (o `applied_settlement_id`). Si `paid_amount` es menor que el total, la diferencia se registra como un nuevo saldo pendiente con `origin_settlement_id` = esta liquidación.
 
 ### `barber_deductions`
 
-Préstamos y recargas que se descuentan al barbero. ⚠️ **[P13]**
+Préstamos que se descuentan al barbero en la liquidación. Una **recarga** es un préstamo con concepto "recarga" (P13); se distingue con `deduction_type`.
 
 | Columna            | Tipo          | Nulo | PK  | FK                      | Restricción                                     | Descripción                                        |
 | ------------------ | ------------- | ---- | --- | ----------------------- | ----------------------------------------------- | -------------------------------------------------- |
 | `id`               | uuid          | No   | ✓   |                         |                                                 | Identificador.                                     |
 | `barber_id`        | uuid          | No   |     | `barbers.id`            |                                                 | Barbero.                                           |
-| `deduction_type`   | text          | No   |     |                         | `CHECK (deduction_type IN ('loan','recharge'))` | Préstamo o recarga.                                |
+| `deduction_type`   | text          | No   |     |                         | `CHECK (deduction_type IN ('loan','recharge'))` | Préstamo (`loan`) o recarga (`recharge`).          |
 | `amount`           | numeric(12,2) | No   |     |                         | `CHECK (amount > 0)`                            | Importe a descontar.                               |
 | `description`      | text          | Sí   |     |                         |                                                 | Detalle.                                           |
 | `cash_movement_id` | uuid          | Sí   |     | `cash_movements.id`     | UNIQUE                                          | Salida de efectivo, si el préstamo se dio de caja. |
@@ -312,30 +366,29 @@ Saldos chicos a favor del barbero que pasan a la siguiente liquidación. No son 
 
 ### `cashier_pay_rates`
 
-Tarifas por día trabajado: $200 de lunes a sábado y $300 en domingo. ⚠️ **[P1]**
+Tarifas **por turno** (P1): $200 por cada turno de lunes a sábado (`morning` o `afternoon`) y $300 por el turno de domingo.
 
-| Columna          | Tipo          | Nulo | PK  | FK            | Restricción                                                                               | Descripción                                                                               |
-| ---------------- | ------------- | ---- | --- | ------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `id`             | uuid          | No   | ✓   |               |                                                                                           | Identificador.                                                                            |
-| `day_type`       | text          | No   |     |               | `CHECK (day_type IN ('monday_saturday','sunday'))`; UNIQUE (`day_type`, `effective_from`) | Tipo de día.                                                                              |
-| `amount`         | numeric(12,2) | No   |     |               | `CHECK (amount > 0)`                                                                      | Pago por día.                                                                             |
-| `effective_from` | date          | No   |     |               |                                                                                           | Desde cuándo aplica. La tarifa vigente es la de mayor `effective_from` ≤ fecha trabajada. |
-| `created_by`     | uuid          | No   |     | `profiles.id` |                                                                                           | Quién la registró.                                                                        |
+| Columna          | Tipo          | Nulo | PK  | FK            | Restricción                                                                               | Descripción                                                                                     |
+| ---------------- | ------------- | ---- | --- | ------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `id`             | uuid          | No   | ✓   |               |                                                                                           | Identificador.                                                                                  |
+| `day_type`       | text          | No   |     |               | `CHECK (day_type IN ('monday_saturday','sunday'))`; UNIQUE (`day_type`, `effective_from`) | Tipo de día del turno: `sunday` para `shift_type = 'sunday'`, `monday_saturday` para los demás. |
+| `amount`         | numeric(12,2) | No   |     |               | `CHECK (amount > 0)`                                                                      | Pago por turno.                                                                                 |
+| `effective_from` | date          | No   |     |               |                                                                                           | Desde cuándo aplica. La tarifa vigente es la de mayor `effective_from` ≤ fecha del turno.       |
+| `created_by`     | uuid          | No   |     | `profiles.id` |                                                                                           | Quién la registró.                                                                              |
 
 ### `cashier_payments`
 
-Un registro por día trabajado por un cajero. Los cajeros no cortan ni generan comisión.
+Un registro por **turno** trabajado (P1). Si una cajera cubre mañana y tarde el mismo día, tiene dos pagos. Los cajeros no cortan ni generan comisión. La cajera y la fecha se obtienen del turno (`cash_shifts.cashier_id` y `daily_closings.business_date`), por eso no se repiten aquí.
 
-| Columna            | Tipo          | Nulo | PK  | FK                     | Restricción                                    | Descripción                                                                                     |
-| ------------------ | ------------- | ---- | --- | ---------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `id`               | uuid          | No   | ✓   |                        |                                                | Identificador.                                                                                  |
-| `cashier_id`       | uuid          | No   |     | `profiles.id`          | UNIQUE (`cashier_id`, `work_date`) ⚠️ **[P1]** | Cajero. Debe tener al menos un turno ese día (el turno es el comprobante).                      |
-| `work_date`        | date          | No   |     |                        |                                                | Día trabajado.                                                                                  |
-| `pay_rate_id`      | uuid          | No   |     | `cashier_pay_rates.id` |                                                | Tarifa aplicada.                                                                                |
-| `amount`           | numeric(12,2) | No   |     |                        | `CHECK (amount > 0)`                           | Importe a pagar (copia de la tarifa).                                                           |
-| `paid_at`          | timestamptz   | Sí   |     |                        | Junto con `paid_by`                            | Fecha de pago (sábado para lunes a sábado; el mismo domingo para el domingo). Nulo = pendiente. |
-| `paid_by`          | uuid          | Sí   |     | `profiles.id`          | Obligatorio si `paid_at` no es nulo            | Responsable del pago.                                                                           |
-| `cash_movement_id` | uuid          | Sí   |     | `cash_movements.id`    |                                                | Salida de efectivo (puede cubrir varios días). ⚠️ **[P22]**                                     |
+| Columna            | Tipo          | Nulo | PK  | FK                     | Restricción                         | Descripción                                                                                                   |
+| ------------------ | ------------- | ---- | --- | ---------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `id`               | uuid          | No   | ✓   |                        |                                     | Identificador.                                                                                                |
+| `cash_shift_id`    | uuid          | No   |     | `cash_shifts.id`       | UNIQUE                              | Turno pagado. Un turno se paga una sola vez.                                                                  |
+| `pay_rate_id`      | uuid          | No   |     | `cashier_pay_rates.id` |                                     | Tarifa aplicada (según el tipo de turno).                                                                     |
+| `amount`           | numeric(12,2) | No   |     |                        | `CHECK (amount > 0)`                | Importe a pagar (copia de la tarifa).                                                                         |
+| `paid_at`          | timestamptz   | Sí   |     |                        | Junto con `paid_by`                 | Fecha de pago (sábado para los turnos de lunes a sábado; el mismo domingo para el domingo). Nulo = pendiente. |
+| `paid_by`          | uuid          | Sí   |     | `profiles.id`          | Obligatorio si `paid_at` no es nulo | Responsable del pago.                                                                                         |
+| `cash_movement_id` | uuid          | Sí   |     | `cash_movements.id`    |                                     | Salida de efectivo (puede cubrir varios turnos). ⚠️ **[P22]**                                                 |
 
 ---
 

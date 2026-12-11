@@ -8,7 +8,7 @@ Referencias: [diagrama-er.md](diagrama-er.md) · [diccionario-datos.md](dicciona
 
 1. **El historial no se recalcula.** Precios, porcentajes, comisiones, tarifas y costos se copian en el registro de la operación al momento en que ocurre. Cambiar un catálogo solo afecta operaciones futuras.
 2. **Existencias y efectivo cambian solo por movimientos.** No hay columnas de saldo que se editen; los saldos se calculan sumando movimientos.
-3. **Nada operativo se borra.** Citas y tickets se cancelan con estado, fecha y responsable; los catálogos se desactivan.
+3. **Nada operativo se borra.** Citas y tickets se cancelan o anulan con estado, fecha y responsable; los catálogos se desactivan. Las correcciones de dinero (como revertir una comisión) son filas nuevas, nunca ediciones.
 4. **Cada operación tiene responsable.** Toda fila operativa guarda quién la hizo (`created_by`, `paid_by`, etc.) y las de caja están ligadas al turno (`cash_shift_id`) y, por lo tanto, al cajero.
 5. **Las reglas se validan en la base de datos**, no solo en la interfaz: `CHECK`, llaves únicas, RLS y funciones transaccionales.
 
@@ -21,10 +21,11 @@ Referencias: [diagrama-er.md](diagrama-er.md) · [diccionario-datos.md](dicciona
 | Entidad                 | Rol en el módulo                                         |
 | ----------------------- | -------------------------------------------------------- |
 | `auth.users` (Supabase) | Credenciales. No se modela; la administra Supabase Auth. |
-| `profiles`              | Datos de la persona del equipo y su rol.                 |
+| `profiles`              | Datos de la persona del equipo.                          |
 | `roles`                 | Catálogo de roles para RLS.                              |
+| `profile_roles`         | Roles de cada persona; una persona puede tener varios.   |
 
-Operaciones: alta de usuario (crear en Auth + `profiles`), cambio de rol, desactivación.
+Operaciones: alta de usuario (crear en Auth + `profiles` + al menos un rol en `profile_roles`), asignar o quitar roles, desactivación. Ejemplo: el dueño tiene `admin` y `barber`, y además un registro en `barbers` con 100% de comisión.
 
 ### 2. Clientes
 
@@ -61,74 +62,88 @@ Operaciones: crear, modificar, cancelar (lógico), generar el texto de confirmac
 
 ### 6. Caja
 
-| Entidad          | Rol en el módulo                                   |
-| ---------------- | -------------------------------------------------- |
-| `daily_closings` | Día de operación, folio y sobres del corte diario. |
-| `cash_shifts`    | Turno, fondo inicial, entrega, conteo y cuadre.    |
-| `cash_movements` | Entradas y salidas de efectivo que no son cobros.  |
+| Entidad          | Rol en el módulo                                                   |
+| ---------------- | ------------------------------------------------------------------ |
+| `daily_closings` | Día de operación, folio, cuadre diario y sobres.                   |
+| `cash_shifts`    | Turno (mañana y tarde; domingo uno solo), cajera y fondo inicial.  |
+| `shift_handoffs` | Nota de entrega de la mañana y verificación del fondo de la tarde. |
+| `cash_movements` | Entradas y salidas de efectivo que no son cobros.                  |
 
-Efectivo esperado de un turno (se calcula, no se guarda hasta el cierre):
+**El cuadre es diario, con dos turnos** (P11). Entre semana el día se ve así:
+
+1. La cajera de la mañana abre con su fondo inicial y cobra.
+2. Al cerrar su turno deja una **nota de entrega** (`shift_handoffs.delivered_amount` y `handoff_note`).
+3. La cajera de la tarde cuenta y **verifica** el efectivo recibido (`verified_amount`); ese monto es su `opening_float`. Si no coincide con lo entregado, explica la diferencia.
+4. Al cerrar el día se hace el cuadre (efectivo esperado vs. contado) y se reparten los sobres.
+
+Efectivo esperado del día (se calcula; se congela en `daily_closings.expected_cash_snapshot` al cerrar):
 
 ```
-opening_float
-+ Σ sale_payments (method = 'cash') de tickets pagados del turno
-+ Σ tips (method = 'cash') de tickets pagados del turno
+opening_float del primer turno del día
++ Σ sale_payments (method = 'cash') de tickets pagados del día
 + Σ cash_movements de tipo 'income'
 − Σ cash_movements de los demás tipos
 ```
 
-> Si la entrega de turno (`handover_amount`) sale del cajón y se resta del esperado depende de la respuesta a **[P12]**.
+Las propinas no se suman aparte: ya van dentro de `sale_payments`, porque un ticket se paga con Σ líneas − Σ descuentos + Σ propinas. (Corrección del Sprint 4: la versión anterior sumaba las propinas en efectivo dos veces.)
 
-Sobres (corte diario): **productos** = efectivo de líneas `product`; **barberos** y **caja** = según **[P11]** y **[P22]**. El sobre de productos nunca se mezcla con el de barberos: se calcula solo con líneas de tipo `product`.
+> Si en la entrega de turno se retira parte del efectivo (y entonces debe restarse del esperado) depende de **[P12]**. Qué pasa con el efectivo de un ticket anulado depende de **[P32]**.
+
+Sobres (corte diario): **productos** = efectivo de líneas `product`; **barberos** y **caja** = según **[P31]** y **[P22]**. El sobre de productos nunca se mezcla con el de barberos: se calcula solo con líneas de tipo `product`.
 
 ### 7. Ventas
 
-| Entidad         | Rol en el módulo                                           |
-| --------------- | ---------------------------------------------------------- |
-| `sales`         | Ticket: corte sin cita, cita cobrada o venta de productos. |
-| `sale_items`    | Líneas: cortes (con barbero) y productos.                  |
-| `sale_payments` | Efectivo y tarjeta (con comprobante).                      |
-| `tips`          | Propinas por barbero.                                      |
+| Entidad          | Rol en el módulo                                                  |
+| ---------------- | ----------------------------------------------------------------- |
+| `sales`          | Ticket: corte sin cita, cita cobrada o venta de productos.        |
+| `sale_items`     | Líneas: cortes (con barbero) y productos, a precio sin descuento. |
+| `sale_discounts` | Descuento de una línea, con motivo y autorización del dueño.      |
+| `sale_payments`  | Efectivo y tarjeta (con comprobante).                             |
+| `tips`           | Propinas por barbero.                                             |
 
-Flujo principal (corte sin cita): el cajero abre un ticket en su turno → agrega la línea de corte con barbero, tipo de corte y precio → al terminar el servicio, cobra. Al cobrar nacen la comisión y, si hay productos, el movimiento de inventario.
+Flujo principal (corte sin cita): el cajero abre un ticket en su turno → agrega la línea de corte con barbero, tipo de corte y precio → al terminar el servicio, cobra. Al cobrar nacen la comisión y, si hay productos, el movimiento de inventario. Si el dueño autoriza un descuento, se registra en `sale_discounts` y no cambia la comisión.
+
+Un ticket cobrado puede **anularse** (P18): pasa a `voided` con fecha, responsable y motivo, y su comisión se revierte con una fila nueva.
 
 ### 8. Comisiones y liquidación
 
-| Entidad                   | Rol en el módulo                                                          |
-| ------------------------- | ------------------------------------------------------------------------- |
-| `commissions`             | Parte del barbero por corte cobrado, con porcentaje e importe congelados. |
-| `barber_deductions`       | Préstamos y recargas a descontar.                                         |
-| `barber_pending_balances` | Saldos chicos a favor que pasan a la siguiente semana.                    |
-| `barber_settlements`      | Pago semanal con periodo, importe y responsable.                          |
+| Entidad                   | Rol en el módulo                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `commissions`             | Parte del barbero por corte cobrado, con porcentaje e importe congelados; reversiones en negativo. |
+| `barber_deductions`       | Préstamos a descontar; una recarga es un préstamo con concepto "recarga" (P13).                    |
+| `barber_pending_balances` | Saldos chicos a favor que pasan a la siguiente semana.                                             |
+| `barber_settlements`      | Pago semanal con periodo, importe y responsable.                                                   |
 
 Cálculo de la comisión de un corte (al cobrar):
 
 ```
-base_amount     = precio del corte (unit_price; con o sin descuento según [P9])
+base_amount     = sale_items.unit_price          -- precio SIN descuento (P9)
 commission_rate = barbers.commission_rate vigente
 amount          = round(base_amount × commission_rate / 100)   -- pesos enteros, mitad hacia arriba según [P26]
 ```
 
-Ejemplos de la tabla de reglas: grande $170 × 55% = 93.50 → **$94**; mediano $100 × 55% = **$55**; dueño 100% → $170 / $100.
+Ejemplos de la tabla de reglas: grande $170 × 55% = 93.50 → **$94**; mediano $100 × 55% = **$55**; dueño 100% → $170 / $100. Un corte grande con $20 de descuento se cobra en $150, pero la comisión sigue siendo $94.
+
+Reversión por anulación: fila nueva con `entry_type = 'reversal'`, `amount = −amount` de la original y `reverses_commission_id` apuntando a ella. Si la original ya se liquidó, la reversión se descuenta en la siguiente liquidación.
 
 Liquidación semanal de un barbero:
 
 ```
-  Σ commissions.amount            (sin liquidar, earned_at dentro del periodo)
+  Σ commissions.amount            (sin liquidar, earned_at dentro del periodo; reversiones en negativo)
 + Σ tips.amount                   (sin liquidar, del periodo)
 + Σ barber_pending_balances.amount (sin aplicar)
-− Σ barber_deductions.amount       (sin descontar)
+− Σ barber_deductions.amount       (préstamos y recargas sin descontar)
 = total a pagar
 ```
 
 ### 9. Pago de cajeros
 
-| Entidad             | Rol en el módulo                                                      |
-| ------------------- | --------------------------------------------------------------------- |
-| `cashier_pay_rates` | $200 lunes a sábado, $300 domingo, con fecha de vigencia.             |
-| `cashier_payments`  | Un registro por día trabajado, con importe congelado y fecha de pago. |
+| Entidad             | Rol en el módulo                                                              |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `cashier_pay_rates` | $200 por turno de lunes a sábado, $300 por el turno de domingo, con vigencia. |
+| `cashier_payments`  | Un registro por turno trabajado, con importe congelado y fecha de pago.       |
 
-El turno registrado en `cash_shifts` es el comprobante de que el cajero trabajó ese día.
+Cada pago se liga a un turno de `cash_shifts` (P1), que es el comprobante de que la cajera trabajó. Una cajera que cubre mañana y tarde cobra dos turnos ($400).
 
 ### 10. Inventario y compras
 
@@ -144,16 +159,17 @@ Existencia = `SUM(quantity)` de `inventory_movements` por producto.
 
 Sin tablas propias. Se construyen con vistas o funciones de solo lectura sobre las tablas anteriores:
 
-| Reporte                                      | Fuente                                          |
-| -------------------------------------------- | ----------------------------------------------- |
-| Ingresos por día/turno, efectivo vs. tarjeta | `sales`, `sale_payments`, `tips`                |
-| Egresos                                      | `cash_movements`                                |
-| Cortes y comisiones por barbero              | `sale_items`, `commissions`                     |
-| Liquidaciones y saldos pendientes            | `barber_settlements` y filas ligadas            |
-| Pago de cajeros                              | `cashier_payments`                              |
-| Ventas de productos y existencias            | `sale_items` (`product`), `inventory_movements` |
-| Cortes diarios y diferencias de cuadre       | `daily_closings`, `cash_shifts`                 |
-| Historial de operaciones                     | `audit_logs`                                    |
+| Reporte                                      | Fuente                                            |
+| -------------------------------------------- | ------------------------------------------------- |
+| Ingresos por día/turno, efectivo vs. tarjeta | `sales`, `sale_payments`, `tips`                  |
+| Egresos                                      | `cash_movements`                                  |
+| Cortes y comisiones por barbero              | `sale_items`, `commissions`                       |
+| Liquidaciones y saldos pendientes            | `barber_settlements` y filas ligadas              |
+| Pago de cajeros                              | `cashier_payments`                                |
+| Ventas de productos y existencias            | `sale_items` (`product`), `inventory_movements`   |
+| Cortes diarios y diferencias de cuadre       | `daily_closings`, `cash_shifts`, `shift_handoffs` |
+| Descuentos autorizados y tickets anulados    | `sale_discounts`, `sales` (`voided`)              |
+| Historial de operaciones                     | `audit_logs`                                      |
 
 ### 12. Auditoría
 
@@ -167,38 +183,40 @@ Sin tablas propias. Se construyen con vistas o funciones de solo lectura sobre l
 
 Cada operación se implementa como una función PostgreSQL (RPC) que hace todo o nada.
 
-| #   | Operación                        | Tablas que modifica                                                                                           | Validaciones dentro de la transacción                                                                                                                                                                                                    |
-| --- | -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T1  | **Abrir turno**                  | `daily_closings` (crea el del día si no existe), `cash_shifts`                                                | No hay otro turno abierto; el día no está cerrado; el tipo de turno corresponde al día de la semana; no existe ya ese tipo de turno ese día.                                                                                             |
-| T2  | **Cerrar turno**                 | `cash_shifts`                                                                                                 | Turno abierto y del cajero; calcula y guarda `expected_cash_snapshot`; exige responsable si hay diferencia. Qué pasa con un ticket `open` (corte en proceso) al cambiar de turno: ⚠️ **[P29]**.                                          |
-| T3  | **Cobrar ticket**                | `sales`, `sale_payments`, `tips`, `commissions`, `inventory_movements`, `appointments` (si viene de cita)     | Turno abierto; Σ pagos = Σ líneas + Σ propinas; comprobante en pagos con tarjeta; crea una comisión por línea de servicio con el porcentaje vigente; crea la salida de inventario por línea de producto; marca la cita como `completed`. |
-| T4  | **Cancelar ticket no cobrado**   | `sales`                                                                                                       | Solo `open`; guarda quién y cuándo.                                                                                                                                                                                                      |
-| T5  | **Anular ticket cobrado**        | `sales`, `commissions`, `inventory_movements`, …                                                              | ⚠️ No se diseña hasta resolver **[P18]**.                                                                                                                                                                                                |
-| T6  | **Cancelar cita**                | `appointments`                                                                                                | Solo `scheduled`; guarda `cancelled_by` y `cancelled_at`. ⚠️ **[P3]**                                                                                                                                                                    |
-| T7  | **Registrar préstamo o recarga** | `barber_deductions`, `cash_movements` (si sale efectivo)                                                      | Turno abierto si sale de caja. ⚠️ **[P13]**                                                                                                                                                                                              |
-| T8  | **Liquidación semanal**          | `barber_settlements`, `commissions`, `tips`, `barber_deductions`, `barber_pending_balances`, `cash_movements` | Sin traslape de periodos; liga las filas pendientes del periodo; si se paga menos del total, crea el saldo pendiente con origen en esta liquidación; bloquea las filas para que no entren en dos liquidaciones.                          |
-| T9  | **Pago a cajero**                | `cashier_payments`, `cash_movements`                                                                          | Existe turno del cajero en `work_date`; tarifa vigente según el tipo de día; no se paga dos veces el mismo día.                                                                                                                          |
-| T10 | **Corte diario**                 | `daily_closings`                                                                                              | Todos los turnos del día cerrados; asigna el folio; registra los sobres.                                                                                                                                                                 |
-| T11 | **Recepción de compra**          | `purchases`, `purchase_items`, `inventory_movements`, `cash_movements` (si se paga de caja)                   | Una entrada de inventario por línea. ⚠️ **[P19]**                                                                                                                                                                                        |
-| T12 | **Ajuste de inventario**         | `inventory_movements`                                                                                         | Motivo obligatorio; existencia resultante ≥ 0. ⚠️ **[P28]**                                                                                                                                                                              |
+| #   | Operación                        | Tablas que modifica                                                                                           | Validaciones dentro de la transacción                                                                                                                                                                                                                                                                                                           |
+| --- | -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1  | **Abrir turno**                  | `daily_closings` (crea el del día si no existe), `cash_shifts`, `shift_handoffs` (turno de la tarde)          | No hay otro turno abierto; el día no está cerrado; el tipo de turno corresponde al día de la semana; no existe ya ese tipo de turno ese día. En la tarde: existe la nota de entrega de la mañana; se guarda la verificación y `opening_float = verified_amount`. ⚠️ **[P12]**                                                                   |
+| T2  | **Cerrar turno**                 | `cash_shifts`, `shift_handoffs` (turno de la mañana)                                                          | Turno abierto y del cajero. En la mañana (lunes a sábado): crea la nota de entrega con monto y nota. El cuadre no se hace aquí sino en T10. Qué pasa con un ticket `open` al cambiar de turno: ⚠️ **[P29]**.                                                                                                                                    |
+| T3  | **Cobrar ticket**                | `sales`, `sale_discounts`, `sale_payments`, `tips`, `commissions`, `inventory_movements`, `appointments`      | Turno abierto; descuentos autorizados por el dueño (rol `admin`) y no mayores a la línea; Σ pagos = Σ líneas − Σ descuentos + Σ propinas; comprobante en pagos con tarjeta; crea una comisión `earned` por línea de servicio sobre el precio sin descuento; crea la salida de inventario por línea de producto; marca la cita como `completed`. |
+| T4  | **Cancelar ticket no cobrado**   | `sales`                                                                                                       | Solo `open`; guarda quién y cuándo.                                                                                                                                                                                                                                                                                                             |
+| T5  | **Anular ticket cobrado**        | `sales`, `commissions`                                                                                        | Solo `paid`; motivo obligatorio; guarda `voided_at` y `voided_by`; crea una comisión `reversal` (negativa) por cada comisión `earned` del ticket, sin borrar ni editar la original. Quién puede anular y qué pasa con efectivo, inventario y propinas: ⚠️ **[P32]**.                                                                            |
+| T6  | **Cancelar cita**                | `appointments`                                                                                                | Solo `scheduled`; guarda `cancelled_by` y `cancelled_at`. ⚠️ **[P3]**                                                                                                                                                                                                                                                                           |
+| T7  | **Registrar préstamo o recarga** | `barber_deductions`, `cash_movements` (si sale efectivo)                                                      | Turno abierto si sale de caja; `deduction_type` = `loan` o `recharge`; queda pendiente hasta la liquidación, donde se descuenta. ⚠️ **[P22]**                                                                                                                                                                                                   |
+| T8  | **Liquidación semanal**          | `barber_settlements`, `commissions`, `tips`, `barber_deductions`, `barber_pending_balances`, `cash_movements` | Sin traslape de periodos; liga las filas pendientes del periodo; si se paga menos del total, crea el saldo pendiente con origen en esta liquidación; bloquea las filas para que no entren en dos liquidaciones.                                                                                                                                 |
+| T9  | **Pago a cajero**                | `cashier_payments`, `cash_movements`                                                                          | Un pago por turno cerrado; tarifa vigente según el tipo de turno ($200 lunes a sábado, $300 domingo); no se paga dos veces el mismo turno.                                                                                                                                                                                                      |
+| T10 | **Corte diario**                 | `daily_closings`                                                                                              | Todos los turnos del día cerrados y la entrega verificada; calcula y guarda `expected_cash_snapshot`; registra `counted_cash`; exige responsable y explicación si hay diferencia; asigna el folio; registra los sobres. ⚠️ **[P31]**                                                                                                            |
+| T11 | **Recepción de compra**          | `purchases`, `purchase_items`, `inventory_movements`, `cash_movements` (si se paga de caja)                   | Una entrada de inventario por línea. ⚠️ **[P19]**                                                                                                                                                                                                                                                                                               |
+| T12 | **Ajuste de inventario**         | `inventory_movements`                                                                                         | Motivo obligatorio; existencia resultante ≥ 0. ⚠️ **[P28]**                                                                                                                                                                                                                                                                                     |
 
 ---
 
 ## Permisos por rol (diseño; se implementa con RLS más adelante)
 
-Solo se incluye lo que dicen las fuentes. "?" = pendiente de definir (**[P5]**).
+Solo se incluye lo que dicen las fuentes. "?" = pendiente de definir (**[P30]**). Una persona con varios roles tiene la suma de sus permisos (P5).
 
-| Operación                                              | Barbero    | Cajero en turno | Encargado | Administrador |
-| ------------------------------------------------------ | ---------- | --------------- | --------- | ------------- |
-| Crear cita                                             | ✅         | ?               | ?         | ?             |
-| Modificar cita                                         | ❌         | ✅              | ?         | ?             |
-| Eliminar (cancelar) cita                               | ✅ ⚠️ [P3] | ?               | ?         | ?             |
-| Ver agenda                                             | ?          | ?               | ?         | ?             |
-| Registrar y buscar clientes                            | ?          | ?               | ?         | ?             |
-| Abrir y cerrar turno, cobrar, movimientos de caja      | ❌         | ✅              | ?         | ?             |
-| Corte diario                                           | ❌         | ?               | ?         | ?             |
-| Liquidación de barberos y pago de cajeros              | ❌         | ?               | ?         | ?             |
-| Catálogos (servicios, productos, porcentajes, tarifas) | ❌         | ?               | ?         | ?             |
-| Reportes                                               | ?          | ?               | ?         | ?             |
+| Operación                                              | Barbero    | Cajero en turno | Encargado | Administrador       |
+| ------------------------------------------------------ | ---------- | --------------- | --------- | ------------------- |
+| Crear cita                                             | ✅         | ?               | ?         | ?                   |
+| Modificar cita                                         | ❌         | ✅              | ?         | ?                   |
+| Eliminar (cancelar) cita                               | ✅ ⚠️ [P3] | ?               | ?         | ?                   |
+| Ver agenda                                             | ?          | ?               | ?         | ?                   |
+| Registrar y buscar clientes                            | ?          | ?               | ?         | ?                   |
+| Abrir y cerrar turno, cobrar, movimientos de caja      | ❌         | ✅              | ?         | ?                   |
+| Autorizar descuentos                                   | ❌         | ❌              | ❌        | ✅ (dueño) ⚠️ [P33] |
+| Anular ticket cobrado                                  | ?          | ? ⚠️ [P32]      | ?         | ?                   |
+| Corte diario                                           | ❌         | ?               | ?         | ?                   |
+| Liquidación de barberos y pago de cajeros              | ❌         | ?               | ?         | ?                   |
+| Catálogos (servicios, productos, porcentajes, tarifas) | ❌         | ?               | ?         | ?                   |
+| Reportes                                               | ?          | ?               | ?         | ?                   |
 
 "Cajero en turno" = el usuario es `cash_shifts.cashier_id` de un turno con `status = 'open'`.
