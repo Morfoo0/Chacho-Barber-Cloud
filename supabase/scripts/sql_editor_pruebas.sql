@@ -3,8 +3,9 @@
 -- SOLO en el proyecto de prueba. No deja datos.
 --
 -- Contiene las mismas pruebas que supabase/tests/database/01_rls_sin_sesion.test.sql
--- (259), 02_negocio.test.sql (21) y 03_permisos.test.sql (128): 408 en total.
--- Requiere las migraciones 0001 a 0013 aplicadas.
+-- (259), 02_negocio.test.sql (21), 03_permisos.test.sql (128) y
+-- 04_clientes_servicios.test.sql (47): 455 en total.
+-- Requiere las migraciones 0001 a 0014 aplicadas.
 --
 -- Por qué todo va dentro de un solo bloque DO:
 --   El SQL Editor puede ejecutar cada sentencia en su propia transacción. Así,
@@ -16,7 +17,7 @@
 --   temporales.
 --
 -- Cómo leer el resultado:
---   * Si las 408 pruebas pasan, la última fila dice "OK: ...".
+--   * Si las 455 pruebas pasan, la última fila dice "OK: ...".
 --   * Si alguna falla, el bloque termina con un error que lista las pruebas
 --     fallidas, y no se llega a la fila "OK".
 -- =============================================================================
@@ -49,7 +50,7 @@ begin
   -- Sub-bloque: todo lo que pase aquí se deshace al final (ver EXCEPTION).
   begin
     set local search_path = public, extensions;
-    perform plan(408);
+    perform plan(455);
 
     -- =========================================================================
     -- 01 · RLS: sin sesión (anon) no se puede leer ni escribir ninguna tabla;
@@ -89,7 +90,7 @@ begin
     reset role;
 
     -- 4. Con sesión (authenticated), 111 pruebas.
-    --    Matriz de privilegios esperada (migración 0013). 'update(...)' = UPDATE
+    --    Matriz de privilegios esperada (migraciones 0013 y 0014). 'update(...)' = UPDATE
     --    solo de esas columnas. Vacío = ningún privilegio.
     perform set_config('cbc.privilegios', $${
       "appointment_services":    "select,insert,update,delete",
@@ -104,7 +105,7 @@ begin
       "cashier_pay_rates":       "",
       "cashier_payments":        "",
       "commissions":             "",
-      "customers":               "select,insert",
+      "customers":               "select,insert,update(full_name notes phone)",
       "daily_closings":          "select,insert,update",
       "inventory_movements":     "",
       "products":                "select",
@@ -206,9 +207,9 @@ begin
     insert into barbers (id, display_name, commission_rate) values
       ('e2000000-0000-4000-8000-000000000001', 'Barbero Test', 55);
 
-    insert into services (id, name, price) values
-      ('e3000000-0000-4000-8000-000000000001', 'Corte grande (test)',  170),
-      ('e3000000-0000-4000-8000-000000000002', 'Corte mediano (test)', 100);
+    insert into services (id, name, price, level) values
+      ('e3000000-0000-4000-8000-000000000001', 'Corte grande (test)',  170, 'large'),
+      ('e3000000-0000-4000-8000-000000000002', 'Corte mediano (test)', 100, 'medium');
 
     insert into customers (id, full_name, phone, created_by) values
       ('e4000000-0000-4000-8000-000000000001', 'Cliente Test', '5550199001', 'e1000000-0000-4000-8000-000000000002');
@@ -296,7 +297,7 @@ begin
       '23514', null, 'Pago con monto negativo: rechazado');
 
     v_res := v_res || throws_ok(
-      $$insert into services (name, price) values ('Servicio negativo (test)', -1)$$,
+      $$insert into services (name, price, level) values ('Servicio negativo (test)', -1, 'large')$$,
       '23514', null, 'Precio de servicio negativo: rechazado');
 
     v_res := v_res || throws_ok(
@@ -530,9 +531,9 @@ begin
       ('f2000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'Barbero Uno',       55),
       ('f2000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000003', 'Barbero Dos',       55);
 
-    insert into services (id, name, price) values
-      ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150),
-      ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100);
+    insert into services (id, name, price, level) values
+      ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150, 'large'),
+      ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100, 'medium');
 
     insert into customers (id, full_name, phone, created_by) values
       ('f4000000-0000-4000-8000-000000000001', 'Cliente Permisos', '5550199301', 'f1000000-0000-4000-8000-000000000004');
@@ -887,6 +888,272 @@ begin
       v_res := v_res || "is"(v_resultado, prueba.esperado, prueba.descripcion);
     end loop;
 
+    -- =========================================================================
+    -- 04 · Clientes y servicios (47 pruebas). Datos propios: ids d…, mayo 2027.
+    --      A (6) restricciones y catálogo real, B (5) sin sesión, C (36) por
+    --      rol, cada una en su propia subtransacción que siempre se deshace.
+    -- =========================================================================
+    update cash_shifts set status = 'closed', closed_at = now() where status = 'open';
+
+    insert into auth.users (instance_id, id, aud, role, email, raw_user_meta_data) values
+      ('00000000-0000-0000-0000-000000000000', 'd1000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'clientes.dueno@example.com',    '{"full_name":"Dueño Clientes"}'),
+      ('00000000-0000-0000-0000-000000000000', 'd1000000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'clientes.barbero@example.com',  '{"full_name":"Barbero Clientes"}'),
+      ('00000000-0000-0000-0000-000000000000', 'd1000000-0000-4000-8000-000000000003', 'authenticated', 'authenticated', 'clientes.cajera1@example.com',  '{"full_name":"Cajera En Turno Clientes"}'),
+      ('00000000-0000-0000-0000-000000000000', 'd1000000-0000-4000-8000-000000000004', 'authenticated', 'authenticated', 'clientes.cajera2@example.com',  '{"full_name":"Cajera Sin Turno Clientes"}'),
+      ('00000000-0000-0000-0000-000000000000', 'd1000000-0000-4000-8000-000000000005', 'authenticated', 'authenticated', 'clientes.sinrol@example.com',   '{"full_name":"Sin Rol Clientes"}'),
+      ('00000000-0000-0000-0000-000000000000', 'd1000000-0000-4000-8000-000000000006', 'authenticated', 'authenticated', 'clientes.admin@example.com',    '{"full_name":"Admin Clientes"}');
+
+    -- 0012 ya creó los perfiles; esto solo asegura el nombre.
+    insert into profiles (id, full_name) values
+      ('d1000000-0000-4000-8000-000000000001', 'Dueño Clientes'),
+      ('d1000000-0000-4000-8000-000000000002', 'Barbero Clientes'),
+      ('d1000000-0000-4000-8000-000000000003', 'Cajera En Turno Clientes'),
+      ('d1000000-0000-4000-8000-000000000004', 'Cajera Sin Turno Clientes'),
+      ('d1000000-0000-4000-8000-000000000005', 'Sin Rol Clientes'),
+      ('d1000000-0000-4000-8000-000000000006', 'Admin Clientes')
+      on conflict (id) do update set full_name = excluded.full_name;
+
+    -- Dueño: admin + barber (P5). Admin: solo admin (sin ficha de barbero), para
+    -- probar el permiso de administrador sin el de barbero.
+    insert into profile_roles (profile_id, role_id)
+    select p.id::uuid, r.id
+    from (values
+      ('d1000000-0000-4000-8000-000000000001', 'admin'),
+      ('d1000000-0000-4000-8000-000000000001', 'barber'),
+      ('d1000000-0000-4000-8000-000000000002', 'barber'),
+      ('d1000000-0000-4000-8000-000000000003', 'cashier'),
+      ('d1000000-0000-4000-8000-000000000004', 'cashier'),
+      ('d1000000-0000-4000-8000-000000000006', 'admin')
+    ) as p(id, code)
+    join roles r on r.code = p.code;
+
+    insert into barbers (id, profile_id, display_name, commission_rate) values
+      ('d2000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 'Dueño (clientes)',   100),
+      ('d2000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002', 'Barbero (clientes)',  55);
+
+    insert into customers (id, full_name, phone, created_by) values
+      ('d4000000-0000-4000-8000-000000000001', 'Cliente Clientes Uno',  '5550199401', 'd1000000-0000-4000-8000-000000000003'),
+      ('d4000000-0000-4000-8000-000000000002', 'Ana Búsqueda Prueba',   '5550199402', 'd1000000-0000-4000-8000-000000000003');
+
+    -- Lunes 3 de mayo de 2027: turno de mañana ABIERTO de la cajera 1.
+    insert into daily_closings (id, business_date) values
+      ('d6000000-0000-4000-8000-000000000001', '2027-05-03');
+
+    insert into cash_shifts (id, daily_closing_id, cashier_id, shift_type, status, opened_at, opening_float) values
+      ('d7000000-0000-4000-8000-000000000001', 'd6000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000003',
+       'morning', 'open', '2027-05-03 09:00-06', 500);
+
+    -- A. Restricciones y catálogo real (6)
+    v_res := v_res || "is"(
+      (select format('%s|%s|%s', name, price::int, level) from services where id = '30000000-0000-4000-8000-000000000001'),
+      'Corte grande|170|large',
+      'Catálogo real: Corte grande, $170, nivel Grande');
+    v_res := v_res || "is"(
+      (select format('%s|%s|%s', name, price::int, level) from services where id = '30000000-0000-4000-8000-000000000002'),
+      'Corte mediano|100|medium',
+      'Catálogo real: Corte mediano, $100, nivel Mediano');
+    v_res := v_res || throws_ok(
+      $$insert into services (name, price, level) values ('Servicio negativo (04)', -1, 'large')$$,
+      '23514', null, 'Precio de servicio negativo: rechazado');
+    v_res := v_res || throws_ok(
+      $$insert into services (name, price, level) values ('Servicio con centavos (04)', 170.50, 'large')$$,
+      '23514', null, 'Precio de servicio con centavos ($170.50): rechazado');
+    v_res := v_res || throws_ok(
+      $$insert into services (name, price, level) values ('Servicio nivel inválido (04)', 150, 'chico')$$,
+      '23514', null, 'Nivel de servicio distinto de Grande/Mediano: rechazado');
+    v_res := v_res || throws_ok(
+      $$insert into services (name, price) values ('Servicio sin nivel (04)', 150)$$,
+      '23502', null, 'Servicio sin nivel: rechazado');
+
+    -- B. Sin sesión (anon): ningún acceso (5)
+    set local role anon;
+    v_res := v_res || throws_ok($$select * from public.customers$$, '42501', null,
+                     'anon no puede leer clientes');
+    v_res := v_res || throws_ok($$insert into public.customers (full_name, phone, created_by) values ('Anon', '5550199499', gen_random_uuid())$$,
+                     '42501', null, 'anon no puede dar de alta clientes');
+    v_res := v_res || throws_ok($$update public.customers set full_name = full_name$$, '42501', null,
+                     'anon no puede editar clientes');
+    v_res := v_res || throws_ok($$delete from public.customers$$, '42501', null,
+                     'anon no puede borrar clientes');
+    v_res := v_res || throws_ok($$select * from public.services$$, '42501', null,
+                     'anon no puede leer servicios');
+    reset role;
+
+    -- C. Con sesión, por rol (36)
+    for prueba in
+      select c.descripcion, c.sentencia, c.esperado, c.preparar, c.verificar,
+        case c.usuario
+          when 'dueno'   then 'd1000000-0000-4000-8000-000000000001'
+          when 'barbero' then 'd1000000-0000-4000-8000-000000000002'
+          when 'cajera1' then 'd1000000-0000-4000-8000-000000000003'
+          when 'cajera2' then 'd1000000-0000-4000-8000-000000000004'
+          when 'sinrol'  then 'd1000000-0000-4000-8000-000000000005'
+          when 'admin'   then 'd1000000-0000-4000-8000-000000000006'
+        end::uuid as usuario_id
+      from (values
+        -- ---------------------------------------------------------------------------
+        -- Alta de clientes
+        -- ---------------------------------------------------------------------------
+        (1, 'cajera1', 'Alta válida: cajero en turno registra un cliente a su nombre',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Cajera', '5550199411', 'd1000000-0000-4000-8000-000000000003')$q$,
+         'ok', null,
+         $q$select created_by = 'd1000000-0000-4000-8000-000000000003' and full_name = 'Cliente Nuevo Cajera'
+            from customers where phone = '5550199411'$q$),
+        (2, 'barbero', 'Alta válida: barbero registra un cliente',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Barbero', '5550199412', 'd1000000-0000-4000-8000-000000000002')$q$,
+         'ok', null, null),
+        (3, 'dueno', 'Alta válida: dueño (admin y barbero) registra un cliente',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Dueño', '5550199413', 'd1000000-0000-4000-8000-000000000001')$q$,
+         'ok', null, null),
+        (4, 'admin', 'Alta válida: administrador (sin rol de barbero) registra un cliente',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Admin', '5550199414', 'd1000000-0000-4000-8000-000000000006')$q$,
+         'ok', null, null),
+        (5, 'cajera2', 'Cajero SIN turno registra un cliente: rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Turno', '5550199415', 'd1000000-0000-4000-8000-000000000004')$q$,
+         '42501', null, null),
+        (6, 'sinrol', 'Usuario sin rol registra un cliente: rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Rol', '5550199416', 'd1000000-0000-4000-8000-000000000005')$q$,
+         '42501', null, null),
+        (7, 'cajera1', 'Alta a nombre de otra persona (created_by ajeno): rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Ajeno', '5550199417', 'd1000000-0000-4000-8000-000000000002')$q$,
+         '42501', null, null),
+        -- ---------------------------------------------------------------------------
+        -- Teléfono inválido y duplicado
+        -- ---------------------------------------------------------------------------
+        (8, 'cajera1', 'Teléfono inválido (8 dígitos): rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Tel Corto', '55501994', 'd1000000-0000-4000-8000-000000000003')$q$,
+         '23514', null, null),
+        (9, 'cajera1', 'Teléfono inválido (sin normalizar, con guiones): rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Tel Guiones', '555-019-94', 'd1000000-0000-4000-8000-000000000003')$q$,
+         '23514', null, null),
+        (10, 'cajera1', 'Teléfono inválido (con letras): rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Tel Letras', '55501994ab', 'd1000000-0000-4000-8000-000000000003')$q$,
+         '23514', null, null),
+        (11, 'cajera1', 'Teléfono duplicado en el alta: rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Otro Cliente', '5550199401', 'd1000000-0000-4000-8000-000000000003')$q$,
+         '23505', null, null),
+        (12, 'cajera1', 'Teléfono duplicado al editar: rechazado',
+         $q$update customers set phone = '5550199401' where id = 'd4000000-0000-4000-8000-000000000002'$q$,
+         '23505', null, null),
+        -- ---------------------------------------------------------------------------
+        -- Edición
+        -- ---------------------------------------------------------------------------
+        (13, 'barbero', 'Barbero edita un cliente: rechazado (no ve la fila para editar)',
+         $q$update customers set full_name = 'Cambiado por barbero' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         '0 filas', null, null),
+        (14, 'cajera1', 'Cajero en turno edita nombre, teléfono y notas: permitido',
+         $q$update customers set full_name = 'Cliente Editado', phone = '5550199421', notes = 'Prefiere corte grande' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null,
+         $q$select full_name = 'Cliente Editado' and phone = '5550199421' and notes = 'Prefiere corte grande'
+                   and created_by = 'd1000000-0000-4000-8000-000000000003'
+            from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$),
+        (15, 'dueno', 'Dueño (admin) edita un cliente: permitido',
+         $q$update customers set notes = 'Editado por el dueño' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, null),
+        (16, 'admin', 'Administrador (sin rol de barbero) edita un cliente: permitido',
+         $q$update customers set notes = 'Editado por admin' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, null),
+        (17, 'cajera2', 'Cajero SIN turno edita un cliente: rechazado',
+         $q$update customers set full_name = 'Cambiado sin turno' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         '0 filas', null, null),
+        (18, 'sinrol', 'Usuario sin rol edita un cliente: rechazado',
+         $q$update customers set full_name = 'Cambiado sin rol' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         '0 filas', null, null),
+        (19, 'cajera1', 'Cajero en turno cambia quién registró al cliente (created_by): rechazado',
+         $q$update customers set created_by = 'd1000000-0000-4000-8000-000000000003' where id = 'd4000000-0000-4000-8000-000000000002'$q$,
+         '42501', null, null),
+        -- ---------------------------------------------------------------------------
+        -- Borrado: nadie desde la API
+        -- ---------------------------------------------------------------------------
+        (20, 'cajera1', 'Cajero en turno borra un cliente: rechazado',
+         $q$delete from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         '42501', null, null),
+        (21, 'admin', 'Administrador borra un cliente: rechazado',
+         $q$delete from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         '42501', null, null),
+        -- ---------------------------------------------------------------------------
+        -- Consulta y búsqueda
+        -- ---------------------------------------------------------------------------
+        (22, 'barbero', 'Barbero consulta clientes: permitido',
+         $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, null),
+        (23, 'admin', 'Administrador consulta clientes: permitido',
+         $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, null),
+        (24, 'cajera2', 'Cajero SIN turno consulta clientes: no ve ninguno',
+         $q$select * from customers$q$,
+         '0 filas', null, null),
+        (25, 'sinrol', 'Usuario sin rol consulta clientes: no ve ninguno',
+         $q$select * from customers$q$,
+         '0 filas', null, null),
+        (26, 'barbero', 'Búsqueda por nombre parcial, sin distinguir mayúsculas: encuentra al cliente',
+         $q$select * from customers where full_name ilike '%búsqueda%'$q$,
+         'ok', null, null),
+        (27, 'cajera1', 'Búsqueda por prefijo de teléfono: encuentra al cliente',
+         $q$select * from customers where phone like '55501994%'$q$,
+         'ok', null, null),
+        -- ---------------------------------------------------------------------------
+        -- Servicios: lectura por rol, sin escritura
+        -- ---------------------------------------------------------------------------
+        (28, 'barbero', 'Barbero activo lee el catálogo de servicios: permitido',
+         $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
+         'ok', null, null),
+        (29, 'cajera1', 'Cajero en turno lee el catálogo de servicios: permitido',
+         $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
+         'ok', null, null),
+        (30, 'admin', 'Administrador lee el catálogo de servicios: permitido',
+         $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
+         'ok', null, null),
+        (31, 'cajera2', 'Cajero SIN turno lee servicios: no ve ninguno',
+         $q$select * from services$q$,
+         '0 filas', null, null),
+        (32, 'sinrol', 'Usuario sin rol lee servicios: no ve ninguno',
+         $q$select * from services$q$,
+         '0 filas', null, null),
+        (33, 'admin', 'Administrador cambia un precio: rechazado (pendiente P30)',
+         $q$update services set price = 200 where id = '30000000-0000-4000-8000-000000000001'$q$,
+         '42501', null, null),
+        (34, 'cajera1', 'Cajero en turno cambia un precio: rechazado',
+         $q$update services set price = 200 where id = '30000000-0000-4000-8000-000000000001'$q$,
+         '42501', null, null),
+        (35, 'admin', 'Administrador crea un servicio: rechazado',
+         $q$insert into services (name, price, level) values ('Servicio nuevo (04)', 150, 'large')$q$,
+         '42501', null, null),
+        (36, 'admin', 'Administrador borra un servicio: rechazado',
+         $q$delete from services where id = '30000000-0000-4000-8000-000000000002'$q$,
+         '42501', null, null)
+      ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
+      order by c.n
+    loop
+      begin
+        if prueba.preparar is not null then
+          execute prueba.preparar;
+        end if;
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', prueba.usuario_id, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        begin
+          execute prueba.sentencia;
+          get diagnostics v_filas = row_count;
+          v_resultado := case when v_filas = 0 then '0 filas' else 'ok' end;
+        exception when others then
+          v_resultado := sqlstate;
+        end;
+        reset role;
+        if v_resultado = 'ok' and prueba.verificar is not null then
+          execute prueba.verificar into v_ok;
+          if not coalesce(v_ok, false) then
+            v_resultado := 'ok, pero la verificación falló';
+          end if;
+        end if;
+        -- Deshace lo de esta prueba (datos, rol y claims).
+        raise exception using errcode = 'P0098', message = 'deshacer prueba';
+      exception
+        when sqlstate 'P0098' then null;
+      end;
+      v_res := v_res || "is"(v_resultado, prueba.esperado, prueba.descripcion);
+    end loop;
+
     v_res := v_res || array(select * from finish());
 
     -- Deshace TODO lo anterior (datos, rol, search_path). v_res se conserva.
@@ -900,8 +1167,8 @@ begin
   into v_total, v_fallas
   from unnest(v_res) as r;
 
-  if v_fallas is not null or v_total <> 408 then
-    raise exception E'Pruebas: % ejecutadas de 408, % fallidas.\n%',
+  if v_fallas is not null or v_total <> 455 then
+    raise exception E'Pruebas: % ejecutadas de 455, % fallidas.\n%',
       v_total, coalesce(cardinality(v_fallas), 0), array_to_string(v_fallas, E'\n');
   end if;
 end;
@@ -909,5 +1176,5 @@ $pruebas$;
 
 rollback;
 
--- Solo se llega aquí si las 408 pruebas pasaron.
-select 'OK: 408 pruebas pasaron (01 RLS: 259, 02 negocio: 21, 03 permisos: 128); no se guardó ningún dato.' as resultado;
+-- Solo se llega aquí si las 455 pruebas pasaron.
+select 'OK: 455 pruebas pasaron (01 RLS: 259, 02 negocio: 21, 03 permisos: 128, 04 clientes y servicios: 47); no se guardó ningún dato.' as resultado;

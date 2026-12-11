@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -26,7 +27,17 @@ const ACTIONS: ReadonlyArray<{ label: string; allowed: (access: UserAccess) => b
   { label: "Operar la caja (cobros, movimientos, cierre)", allowed: (a) => a.canOperateCash },
 ];
 
-/** Pantalla provisional: sesión y permisos. Sin funciones de negocio. */
+/** Módulos disponibles (Sprint 7). Mismo criterio: solo experiencia. */
+const MODULES: ReadonlyArray<{
+  href: string;
+  label: string;
+  allowed: (access: UserAccess) => boolean;
+}> = [
+  { href: "/clientes", label: "Clientes", allowed: (a) => a.canManageCustomers },
+  { href: "/servicios", label: "Servicios", allowed: (a) => a.canViewServices },
+];
+
+/** Pantalla de inicio: sesión, permisos y módulos disponibles. */
 export default async function InicioPage() {
   const user = await getCurrentUser();
   if (!user) {
@@ -35,6 +46,7 @@ export default async function InicioPage() {
 
   const access = await getUserAccess(user.id);
   const actions = access.ok ? ACTIONS.filter((action) => action.allowed(access.value)) : [];
+  const modules = access.ok ? MODULES.filter((module) => module.allowed(access.value)) : [];
 
   return (
     <main className={styles.main}>
@@ -54,6 +66,18 @@ export default async function InicioPage() {
           Sesión iniciada como <strong>{user.email ?? "usuario sin correo"}</strong>.
         </p>
       </Card>
+      {modules.length > 0 ? (
+        <Card>
+          <h2 className={styles.title}>Módulos</h2>
+          <ul className={styles.list}>
+            {modules.map((module) => (
+              <li key={module.href}>
+                <Link href={module.href}>{module.label}</Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
       <Card>
         <h2 className={styles.title}>Tu acceso</h2>
         {access.ok ? (

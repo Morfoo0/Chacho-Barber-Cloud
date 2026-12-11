@@ -54,9 +54,9 @@ select 'e1000000-0000-4000-8000-000000000002', id from roles where code = 'cashi
 insert into barbers (id, display_name, commission_rate) values
   ('e2000000-0000-4000-8000-000000000001', 'Barbero Test', 55);
 
-insert into services (id, name, price) values
-  ('e3000000-0000-4000-8000-000000000001', 'Corte grande (test)',  170),
-  ('e3000000-0000-4000-8000-000000000002', 'Corte mediano (test)', 100);
+insert into services (id, name, price, level) values
+  ('e3000000-0000-4000-8000-000000000001', 'Corte grande (test)',  170, 'large'),
+  ('e3000000-0000-4000-8000-000000000002', 'Corte mediano (test)', 100, 'medium');
 
 insert into customers (id, full_name, phone, created_by) values
   ('e4000000-0000-4000-8000-000000000001', 'Cliente Test', '5550199001', 'e1000000-0000-4000-8000-000000000002');
@@ -144,7 +144,7 @@ select throws_ok(
   '23514', null, 'Pago con monto negativo: rechazado');
 
 select throws_ok(
-  $$insert into services (name, price) values ('Servicio negativo (test)', -1)$$,
+  $$insert into services (name, price, level) values ('Servicio negativo (test)', -1, 'large')$$,
   '23514', null, 'Precio de servicio negativo: rechazado');
 
 select throws_ok(
