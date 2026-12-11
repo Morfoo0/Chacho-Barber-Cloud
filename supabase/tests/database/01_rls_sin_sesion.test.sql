@@ -1,8 +1,8 @@
 -- =============================================================================
 -- Prueba: con la clave publicable y sin sesión (rol anon) no se puede leer ni
 -- escribir ninguna tabla ni llamar funciones de public. Con sesión (rol
--- authenticated) solo existen los privilegios que concede la migración 0013,
--- tabla por tabla (lo que cada rol puede hacer lo prueban las políticas en
+-- authenticated) solo existen los privilegios que conceden las migraciones
+-- 0013 y 0014, tabla por tabla (lo que cada rol puede hacer lo prueban las políticas en
 -- 03_permisos.test.sql).
 --
 -- Ejecutar con:  supabase test db
@@ -84,7 +84,7 @@ select throws_ok($$select public.has_role(gen_random_uuid(), 'admin')$$, '42501'
 reset role;
 
 -- 4. Con sesión (authenticated), 111 pruebas.
---    Matriz de privilegios esperada (migración 0013). 'update(...)' = UPDATE
+--    Matriz de privilegios esperada (migraciones 0013 y 0014). 'update(...)' = UPDATE
 --    solo de esas columnas. Vacío = ningún privilegio.
 select set_config('cbc.privilegios', $${
   "appointment_services":    "select,insert,update,delete",
@@ -99,7 +99,7 @@ select set_config('cbc.privilegios', $${
   "cashier_pay_rates":       "",
   "cashier_payments":        "",
   "commissions":             "",
-  "customers":               "select,insert",
+  "customers":               "select,insert,update(full_name notes phone)",
   "daily_closings":          "select,insert,update",
   "inventory_movements":     "",
   "products":                "select",

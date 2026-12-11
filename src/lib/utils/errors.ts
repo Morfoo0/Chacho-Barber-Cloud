@@ -26,6 +26,9 @@ export interface AppError {
   technicalMessage: string;
 }
 
+/** Resultado de una operación de servicio: el valor o un AppError seguro. */
+export type Result<T> = { ok: true; value: T } | { ok: false; error: AppError };
+
 export const DEFAULT_USER_MESSAGES: Readonly<Record<AppErrorCode, string>> = {
   VALIDATION: "Revisa los datos capturados e inténtalo de nuevo.",
   NOT_FOUND: "No se encontró la información solicitada.",

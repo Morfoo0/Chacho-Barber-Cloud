@@ -7,7 +7,7 @@ import { toAppError, type AppError } from "@/lib/utils/errors";
  *
  * IMPORTANTE: esto es solo una capa de experiencia (ocultar botones). La
  * barrera real está en la base de datos (RLS, privilegios y triggers de la
- * migración 0013): aunque alguien llame a la API directamente, las mismas
+ * migraciones 0013 y 0014): aunque alguien llame a la API directamente, las mismas
  * reglas se cumplen. Ver docs/seguridad.md.
  *
  * Las consultas usan el cliente con la clave publicable y la sesión del
@@ -30,6 +30,8 @@ export interface UserAccess {
   isBarber: boolean;
   /** Rol cashier y un turno abierto a su nombre. */
   isCashierOnShift: boolean;
+  /** Rol admin (hoy, el dueño). */
+  isAdmin: boolean;
   canCreateAppointments: boolean;
   /** Solo el cajero en turno modifica citas. */
   canModifyAppointments: boolean;
@@ -38,6 +40,12 @@ export interface UserAccess {
   /** Toda operación de caja exige turno abierto. */
   canOperateCash: boolean;
   canOpenShift: boolean;
+  /** Consultar y dar de alta clientes: barbero, cajero en turno o administrador (0014). */
+  canManageCustomers: boolean;
+  /** Editar clientes: cajero en turno o administrador. El barbero no edita (0014). */
+  canEditCustomers: boolean;
+  /** Leer el catálogo de servicios: barbero, cajero en turno o administrador (0014). */
+  canViewServices: boolean;
 }
 
 export type UserAccessResult = { ok: true; value: UserAccess } | { ok: false; error: AppError };
@@ -85,6 +93,8 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
     const isBarber = userRoles.includes("barber") && rowsOf(barber.data).length > 0;
     const isCashier = userRoles.includes("cashier");
     const isCashierOnShift = isCashier && rowsOf(openShift.data).length > 0;
+    const isAdmin = userRoles.includes("admin");
+    const isStaff = isBarber || isCashierOnShift || isAdmin;
 
     return {
       ok: true,
@@ -92,11 +102,15 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
         roles: userRoles,
         isBarber,
         isCashierOnShift,
+        isAdmin,
         canCreateAppointments: isBarber || isCashierOnShift,
         canModifyAppointments: isCashierOnShift,
         canCancelOwnAppointments: isBarber,
         canOperateCash: isCashierOnShift,
         canOpenShift: isCashier && !isCashierOnShift,
+        canManageCustomers: isStaff,
+        canEditCustomers: isCashierOnShift || isAdmin,
+        canViewServices: isStaff,
       },
     };
   } catch (error) {

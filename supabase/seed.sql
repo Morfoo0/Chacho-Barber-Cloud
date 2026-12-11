@@ -101,10 +101,16 @@ insert into public.barbers (id, profile_id, display_name, commission_rate) value
   ('20000000-0000-4000-8000-000000000005', '10000000-0000-4000-8000-000000000005', 'Barbero Prueba Cuatro',  55)
 on conflict do nothing;
 
-insert into public.services (id, name, price) values
-  ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170),
-  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100)
-on conflict do nothing;
+-- Los dos servicios reales los carga la migración 0014 con estos mismos ids.
+-- Se repiten aquí para que el seed sea autosuficiente; con la migración
+-- aplicada, este insert no hace nada. level es obligatorio aunque la fila ya
+-- exista (PostgreSQL revisa NOT NULL antes que el conflicto), y el conflicto
+-- es solo por id: un "Corte grande" con otro id daría error en vez de pasar
+-- en silencio.
+insert into public.services (id, name, price, level) values
+  ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170, 'large'),
+  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium')
+on conflict (id) do nothing;
 
 insert into public.products (id, name, sale_price) values
   ('40000000-0000-4000-8000-000000000001', 'Cera para cabello (prueba)', 120)

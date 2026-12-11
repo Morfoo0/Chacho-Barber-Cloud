@@ -94,15 +94,16 @@ Toda persona activa debe tener al menos un rol; se valida en la operación de al
 
 ### `services`
 
-Catálogo de servicios. Por ahora: Corte grande ($170) y Corte mediano ($100). Sin servicios de spa. ⚠️ **[P16]**
+Catálogo de servicios. Por ahora: Corte grande ($170, nivel Grande) y Corte mediano ($100, nivel Mediano), cargados por la migración 0014 con ids fijos. Sin servicios de spa. ⚠️ **[P16]**
 
-| Columna      | Tipo          | Nulo | PK  | FK  | Restricción         | Descripción                                                       |
-| ------------ | ------------- | ---- | --- | --- | ------------------- | ----------------------------------------------------------------- |
-| `id`         | uuid          | No   | ✓   |     |                     | Identificador.                                                    |
-| `name`       | text          | No   |     |     | UNIQUE              | Nombre del servicio.                                              |
-| `price`      | numeric(12,2) | No   |     |     | `CHECK (price > 0)` | Precio vigente por tipo de corte (igual para todos los barberos). |
-| `is_active`  | boolean       | No   |     |     | DEFAULT `true`      | Servicio disponible.                                              |
-| `updated_at` | timestamptz   | No   |     |     |                     | Última modificación.                                              |
+| Columna      | Tipo          | Nulo | PK  | FK  | Restricción                                          | Descripción                                                                         |
+| ------------ | ------------- | ---- | --- | --- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `id`         | uuid          | No   | ✓   |     |                                                      | Identificador.                                                                      |
+| `name`       | text          | No   |     |     | UNIQUE                                               | Nombre del servicio.                                                                |
+| `level`      | text          | No   |     |     | `CHECK (level IN ('large','medium'))`                | Nivel del corte: Grande o Mediano (migración 0014).                                 |
+| `price`      | numeric(12,2) | No   |     |     | `CHECK (price > 0)` y `CHECK (price = trunc(price))` | Precio vigente en pesos enteros, por tipo de corte (igual para todos los barberos). |
+| `is_active`  | boolean       | No   |     |     | DEFAULT `true`                                       | Servicio disponible.                                                                |
+| `updated_at` | timestamptz   | No   |     |     |                                                      | Última modificación.                                                                |
 
 ---
 

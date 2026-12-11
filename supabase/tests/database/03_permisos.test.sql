@@ -64,9 +64,9 @@ insert into barbers (id, profile_id, display_name, commission_rate) values
   ('f2000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'Barbero Uno',       55),
   ('f2000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000003', 'Barbero Dos',       55);
 
-insert into services (id, name, price) values
-  ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150),
-  ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100);
+insert into services (id, name, price, level) values
+  ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150, 'large'),
+  ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100, 'medium');
 
 insert into customers (id, full_name, phone, created_by) values
   ('f4000000-0000-4000-8000-000000000001', 'Cliente Permisos', '5550199301', 'f1000000-0000-4000-8000-000000000004');
