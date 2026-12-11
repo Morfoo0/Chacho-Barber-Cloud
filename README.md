@@ -2,12 +2,13 @@
 
 Sistema web administrativo para **El Chacho Barber Spa**, que reemplaza a Fresha. Centraliza clientes, citas, comisiones, caja, inventario y reportes financieros.
 
-> Estado: **Sprint 5 — Autenticación.** Los empleados inician sesión con Supabase Auth y las rutas protegidas exigen sesión. Todavía no hay funcionalidades de negocio en la interfaz.
+> Estado: **Sprint 6 — Roles y permisos.** Los empleados inician sesión con Supabase Auth y la base de datos aplica los permisos de cada rol (RLS). Todavía no hay funcionalidades de negocio en la interfaz.
 
 Documentación:
 
 - [Reglas de negocio](docs/reglas_negocio.md.txt)
 - [Convenciones de desarrollo](docs/convenciones.md)
+- [Seguridad: roles y permisos](docs/seguridad.md)
 - [Flujo de Git](docs/flujo-git.md)
 
 ## Stack
@@ -100,7 +101,18 @@ No hay registro público: las cuentas las crea un administrador desde el panel d
 3. Escribe un correo y una contraseña de prueba (por ejemplo `cajera.prueba@example.com`) y marca **Auto Confirm User**, para que pueda entrar sin confirmar el correo.
 4. Clic en **Create user**.
 
-Si la migración `0012_perfil_automatico.sql` ya está aplicada, al crear el usuario se crea también su fila en `profiles` (con el nombre de `full_name` en los metadatos o, si no hay, la parte del correo antes de la `@`). Los **roles no se asignan solos**: se agregan en `profile_roles` cuando existan los permisos del Sprint 6.
+Si la migración `0012_perfil_automatico.sql` ya está aplicada, al crear el usuario se crea también su fila en `profiles` (con el nombre de `full_name` en los metadatos o, si no hay, la parte del correo antes de la `@`). Los **roles no se asignan solos** y todavía no hay pantalla de administración (P30). Asígnalos desde el **SQL Editor** del proyecto de prueba (cambia el correo y el rol: `barber`, `cashier` o `admin`):
+
+```sql
+insert into public.profile_roles (profile_id, role_id)
+select u.id, r.id
+from auth.users u
+join public.roles r on r.code = 'cashier'
+where u.email = 'cajera.prueba@example.com'
+on conflict do nothing;
+```
+
+Un barbero necesita además su ficha en `barbers` ligada al perfil (`profile_id`). Qué puede hacer cada rol: [docs/seguridad.md](docs/seguridad.md).
 
 **Desactiva el registro público** en **Authentication → Sign In / Providers → Allow new users to sign up**. La app no tiene página de registro, pero mientras esa opción esté activa, cualquiera con la clave publicable podría crear una cuenta llamando directamente a la API de Supabase Auth.
 
@@ -116,7 +128,7 @@ Detalles:
 - La sesión se guarda en cookies que administra `@supabase/ssr` (nunca en `localStorage`) y sobrevive a recargar la página. `src/proxy.ts` la refresca en cada petición.
 - Rutas públicas: `/login`, `/api/health/supabase`, `/_next/*` y archivos estáticos. Cualquier otra ruta sin sesión redirige a `/login`.
 - Cerrar sesión solo cierra la sesión de ese navegador, no la de otros dispositivos del mismo usuario.
-- Hasta el Sprint 6 (políticas RLS), un usuario con sesión **no puede leer tablas de negocio**: es lo esperado.
+- Cada usuario solo ve y hace lo que permite su rol; lo decide la base de datos (RLS), no la interfaz. `/inicio` muestra tus roles y las acciones disponibles. Ver [docs/seguridad.md](docs/seguridad.md).
 - La recuperación de contraseña está fuera de este sprint; un administrador puede cambiarla desde **Authentication → Users**.
 
 ## Estructura
@@ -143,7 +155,7 @@ src/
 └── styles/
     └── globals.css         Variables CSS (colores, tipografía, espaciado) y estilos base
 supabase/
-├── migrations/             Migraciones SQL (0001–0012)
+├── migrations/             Migraciones SQL (0001–0013)
 ├── tests/database/         Pruebas pgTAP
 ├── scripts/                Bloque de pruebas para el SQL Editor
 └── seed.sql                Datos de prueba ficticios

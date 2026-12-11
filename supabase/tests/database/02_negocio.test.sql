@@ -6,8 +6,8 @@
 -- ROLLBACK. Se ejecuta como postgres (dueño de las tablas; RLS no aplica).
 --
 -- Ejecutar con:  supabase test db
--- En el SQL Editor se usa supabase/scripts/sql_editor_pruebas.sql, que se
--- genera a partir del cuerpo de este archivo (entre los marcadores @cuerpo).
+-- En el SQL Editor se usa supabase/scripts/sql_editor_pruebas.sql, que
+-- contiene las mismas pruebas.
 -- Sin tablas temporales: los cálculos se hacen en subconsultas.
 --
 -- Nota: los cálculos (comisión, cuadre, liquidación) todavía no son funciones
