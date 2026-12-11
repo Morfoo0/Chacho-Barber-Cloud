@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import { getCurrentUser } from "@/services/auth";
+import { getUserAccess, ROLE_LABELS, type UserAccess } from "@/services/permissions";
 import { signOut } from "../actions";
 import styles from "./page.module.css";
 
@@ -11,12 +13,28 @@ export const metadata: Metadata = {
   title: "Inicio · Chacho Barber Cloud",
 };
 
-/** Pantalla provisional para comprobar la sesión. Sin funciones de negocio. */
+/**
+ * Acciones que se muestran según los permisos. Solo es experiencia: si una
+ * acción no aparece, la base de datos tampoco la permite (y aunque apareciera
+ * por error, la base la rechazaría). Los módulos llegan en sprints siguientes.
+ */
+const ACTIONS: ReadonlyArray<{ label: string; allowed: (access: UserAccess) => boolean }> = [
+  { label: "Crear citas", allowed: (a) => a.canCreateAppointments },
+  { label: "Modificar citas", allowed: (a) => a.canModifyAppointments },
+  { label: "Cancelar tus propias citas", allowed: (a) => a.canCancelOwnAppointments },
+  { label: "Abrir tu turno de caja", allowed: (a) => a.canOpenShift },
+  { label: "Operar la caja (cobros, movimientos, cierre)", allowed: (a) => a.canOperateCash },
+];
+
+/** Pantalla provisional: sesión y permisos. Sin funciones de negocio. */
 export default async function InicioPage() {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
+
+  const access = await getUserAccess(user.id);
+  const actions = access.ok ? ACTIONS.filter((action) => action.allowed(access.value)) : [];
 
   return (
     <main className={styles.main}>
@@ -35,6 +53,35 @@ export default async function InicioPage() {
         <p className={styles.text}>
           Sesión iniciada como <strong>{user.email ?? "usuario sin correo"}</strong>.
         </p>
+      </Card>
+      <Card>
+        <h2 className={styles.title}>Tu acceso</h2>
+        {access.ok ? (
+          <>
+            <p className={styles.text}>
+              Roles:{" "}
+              {access.value.roles.length > 0
+                ? access.value.roles.map((role) => ROLE_LABELS[role]).join(", ")
+                : "sin rol asignado. Pide al administrador que te asigne uno."}
+            </p>
+            {access.value.roles.includes("cashier") && (
+              <p className={styles.text}>
+                Turno de caja: {access.value.isCashierOnShift ? "abierto" : "sin turno abierto"}.
+              </p>
+            )}
+            {actions.length > 0 ? (
+              <ul className={styles.list}>
+                {actions.map((action) => (
+                  <li key={action.label}>{action.label}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className={styles.text}>Por ahora no tienes acciones disponibles.</p>
+            )}
+          </>
+        ) : (
+          <ErrorMessage message={access.error.userMessage} />
+        )}
       </Card>
     </main>
   );
