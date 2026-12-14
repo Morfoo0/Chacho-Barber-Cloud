@@ -68,6 +68,8 @@ Toda persona activa debe tener al menos un rol; se valida en la operación de al
 
 ### `customers`
 
+Buscar y registrar: barbero activo, cajero (con o sin turno, migración `0016`) y administrador. Editar: cajero en turno y administrador. Borrar: nadie (ver [seguridad.md](../seguridad.md)).
+
 | Columna      | Tipo        | Nulo | PK  | FK            | Restricción                           | Descripción                                                                                          |
 | ------------ | ----------- | ---- | --- | ------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `id`         | uuid        | No   | ✓   |               |                                       | Identificador.                                                                                       |

@@ -13,7 +13,7 @@ import { formatPhone } from "@/lib/utils/format";
 import { CUSTOMER_SEARCH_MAX_LENGTH, parseCustomerSearch } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { CUSTOMER_LIST_LIMIT, searchCustomers, type Customer } from "@/services/clientes";
-import { getUserAccess } from "@/services/permissions";
+import { customerDenialReason, getUserAccess } from "@/services/permissions";
 import { createCustomerAction, updateCustomerAction } from "./actions";
 import styles from "./page.module.css";
 
@@ -68,10 +68,7 @@ export default async function ClientesPage({
       <main className={styles.main}>
         {header}
         <Card>
-          <p className={styles.text}>
-            No tienes acceso a clientes. Lo tienen los barberos, el cajero con turno abierto y el
-            administrador.
-          </p>
+          <p className={styles.text}>{customerDenialReason(access.value, "create")}</p>
         </Card>
       </main>
     );
@@ -147,6 +144,10 @@ export default async function ClientesPage({
         <p className={styles.hint}>
           Con solo números se busca por el inicio del teléfono; con letras, por parte del nombre.
         </p>
+
+        {canEdit ? null : (
+          <p className={styles.hint}>{customerDenialReason(access.value, "edit")}</p>
+        )}
 
         {result.ok ? (
           <>

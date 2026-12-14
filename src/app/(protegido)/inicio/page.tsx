@@ -6,7 +6,12 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import { getCurrentUser } from "@/services/auth";
-import { getUserAccess, ROLE_LABELS, type UserAccess } from "@/services/permissions";
+import {
+  getUserAccess,
+  INACTIVE_USER_MESSAGE,
+  ROLE_LABELS,
+  type UserAccess,
+} from "@/services/permissions";
 import { signOut } from "../actions";
 import styles from "./page.module.css";
 
@@ -81,7 +86,9 @@ export default async function InicioPage() {
       ) : null}
       <Card>
         <h2 className={styles.title}>Tu acceso</h2>
-        {access.ok ? (
+        {access.ok && !access.value.isActive ? (
+          <ErrorMessage message={INACTIVE_USER_MESSAGE} />
+        ) : access.ok ? (
           <>
             <p className={styles.text}>
               Roles:{" "}

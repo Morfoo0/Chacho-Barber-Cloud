@@ -33,7 +33,7 @@ import { APPOINTMENT_STATUS_LABELS } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { listBarbers } from "@/services/barberos";
 import { listAppointments, listCancellerNames } from "@/services/citas";
-import { getUserAccess, type UserAccess } from "@/services/permissions";
+import { getUserAccess, INACTIVE_USER_MESSAGE, type UserAccess } from "@/services/permissions";
 import { listServices, type Service } from "@/services/servicios";
 import type { Appointment, Barber } from "@/types/agenda";
 import {
@@ -97,8 +97,9 @@ export default async function AgendaPage({
         <Card>
           {access.ok ? (
             <p className={styles.text}>
-              No tienes acceso a la agenda. Lo tienen los barberos, el cajero con turno abierto y el
-              administrador.
+              {access.value.isActive
+                ? "No tienes acceso a la agenda. Lo tienen los barberos, el cajero con turno abierto y el administrador."
+                : INACTIVE_USER_MESSAGE}
             </p>
           ) : (
             <ErrorMessage message={access.error.userMessage} />

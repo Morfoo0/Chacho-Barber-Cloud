@@ -2,14 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import type { CustomerFormState, CustomerFormValues } from "@/components/forms/CustomerForm";
-import { DEFAULT_USER_MESSAGES } from "@/lib/utils/errors";
+import { DEFAULT_USER_MESSAGES, type AppError } from "@/lib/utils/errors";
 import { validateCustomerInput } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { createCustomer, updateCustomer } from "@/services/clientes";
+import { customerDenialReason, getUserAccess } from "@/services/permissions";
 
 /**
  * Server Actions de /clientes. Validan en el servidor (aunque el navegador ya
- * lo haya hecho); quién puede dar de alta o editar lo decide la base (0014).
+ * lo haya hecho); quién puede dar de alta o editar lo decide la base
+ * (0014 y 0016).
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,6 +33,20 @@ function errorState(values: CustomerFormValues, error: string): CustomerFormStat
   return { values, error, fieldErrors: {}, success: null };
 }
 
+/**
+ * Mensaje para el usuario cuando la base rechaza. Si fue por permisos, se
+ * consulta su acceso para decir el motivo real (desactivado, sin rol, sin turno).
+ */
+async function rejectionMessage(
+  error: AppError,
+  userId: string,
+  action: "create" | "edit",
+): Promise<string> {
+  if (error.code !== "FORBIDDEN") return error.userMessage;
+  const access = await getUserAccess(userId);
+  return (access.ok && customerDenialReason(access.value, action)) || error.userMessage;
+}
+
 export async function createCustomerAction(
   _prevState: CustomerFormState,
   formData: FormData,
@@ -45,7 +61,9 @@ export async function createCustomerAction(
   }
 
   const result = await createCustomer(checked.value, user.id);
-  if (!result.ok) return errorState(values, result.error.userMessage);
+  if (!result.ok) {
+    return errorState(values, await rejectionMessage(result.error, user.id, "create"));
+  }
 
   revalidatePath("/clientes");
   return {
@@ -73,7 +91,9 @@ export async function updateCustomerAction(
   }
 
   const result = await updateCustomer(id, checked.value);
-  if (!result.ok) return errorState(values, result.error.userMessage);
+  if (!result.ok) {
+    return errorState(values, await rejectionMessage(result.error, user.id, "edit"));
+  }
 
   revalidatePath("/clientes");
   return {

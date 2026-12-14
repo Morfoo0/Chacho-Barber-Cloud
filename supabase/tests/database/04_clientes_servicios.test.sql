@@ -1,5 +1,5 @@
 -- =============================================================================
--- Prueba: clientes y servicios (migración 0014, Sprint 7).
+-- Prueba: clientes y servicios (migraciones 0014 y 0016).
 --
 --   A. Restricciones y catálogo real (como postgres).
 --   B. Sin sesión (anon): ningún acceso a clientes ni servicios.
@@ -23,7 +23,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(47);
+select plan(52);
 
 -- -----------------------------------------------------------------------------
 -- Datos de la prueba (como postgres)
@@ -178,7 +178,7 @@ select throws_ok($$select * from public.services$$, '42501', null,
 reset role;
 
 -- =============================================================================
--- C. Con sesión, por rol (36 pruebas)
+-- C. Con sesión, por rol (41 pruebas)
 -- =============================================================================
 select pg_temp.probar(
   c.descripcion,
@@ -209,9 +209,10 @@ from (values
   (4, 'admin', 'Alta válida: administrador (sin rol de barbero) registra un cliente',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Admin', '5550199414', 'd1000000-0000-4000-8000-000000000006')$q$,
    'ok', null, null),
-  (5, 'cajera2', 'Cajero SIN turno registra un cliente: rechazado',
+  (5, 'cajera2', 'Cajero SIN turno registra un cliente a su nombre: permitido (0016)',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Turno', '5550199415', 'd1000000-0000-4000-8000-000000000004')$q$,
-   '42501', null, null),
+   'ok', null,
+   $q$select created_by = 'd1000000-0000-4000-8000-000000000004' from customers where phone = '5550199415'$q$),
   (6, 'sinrol', 'Usuario sin rol registra un cliente: rechazado',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Rol', '5550199416', 'd1000000-0000-4000-8000-000000000005')$q$,
    '42501', null, null),
@@ -281,9 +282,9 @@ from (values
   (23, 'admin', 'Administrador consulta clientes: permitido',
    $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
    'ok', null, null),
-  (24, 'cajera2', 'Cajero SIN turno consulta clientes: no ve ninguno',
-   $q$select * from customers$q$,
-   '0 filas', null, null),
+  (24, 'cajera2', 'Cajero SIN turno consulta clientes: permitido (0016)',
+   $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+   'ok', null, null),
   (25, 'sinrol', 'Usuario sin rol consulta clientes: no ve ninguno',
    $q$select * from customers$q$,
    '0 filas', null, null),
@@ -322,7 +323,26 @@ from (values
    '42501', null, null),
   (36, 'admin', 'Administrador borra un servicio: rechazado',
    $q$delete from services where id = '30000000-0000-4000-8000-000000000002'$q$,
-   '42501', null, null)
+   '42501', null, null),
+  -- ---------------------------------------------------------------------------
+  -- Cajero sin turno: alta y búsqueda (0016). Registrar, consultar y editar ya
+  -- están arriba (5, 24 y 17).
+  -- ---------------------------------------------------------------------------
+  (37, 'cajera2', 'Cajero SIN turno registra un teléfono duplicado: rechazado',
+   $q$insert into customers (full_name, phone, created_by) values ('Otro Cliente', '5550199401', 'd1000000-0000-4000-8000-000000000004')$q$,
+   '23505', null, null),
+  (38, 'cajera2', 'Cajero SIN turno busca por teléfono: encuentra al cliente',
+   $q$select * from customers where phone like '5550199401%'$q$,
+   'ok', null, null),
+  (39, 'cajera2', 'Cajero SIN turno registra a nombre de otra persona: rechazado',
+   $q$insert into customers (full_name, phone, created_by) values ('Cliente Ajeno', '5550199418', 'd1000000-0000-4000-8000-000000000003')$q$,
+   '42501', null, null),
+  (40, 'cajera2', 'Cajero SIN turno borra un cliente: rechazado',
+   $q$delete from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+   '42501', null, null),
+  (41, 'cajera2', 'Cajero con el perfil inactivo registra un cliente: rechazado',
+   $q$insert into customers (full_name, phone, created_by) values ('Cliente Inactivo', '5550199419', 'd1000000-0000-4000-8000-000000000004')$q$,
+   '42501', $q$update profiles set is_active = false where id = 'd1000000-0000-4000-8000-000000000004'$q$, null)
 ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
 order by c.n;
 -- @cuerpo-fin 04_clientes_servicios

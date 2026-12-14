@@ -7,11 +7,11 @@ import { toAppError, type AppError } from "@/lib/utils/errors";
  *
  * IMPORTANTE: esto es solo una capa de experiencia (ocultar botones). La
  * barrera real está en la base de datos (RLS, privilegios y triggers de las
- * migraciones 0013 a 0015): aunque alguien llame a la API directamente, las mismas
- * reglas se cumplen. Ver docs/seguridad.md.
+ * migraciones 0013 a 0016): aunque alguien llame a la API directamente, las
+ * mismas reglas se cumplen. Ver docs/seguridad.md.
  *
  * Las consultas usan el cliente con la clave publicable y la sesión del
- * usuario: RLS solo le deja ver sus propios roles, su ficha de barbero y sus
+ * usuario: RLS solo le deja ver su perfil, sus propios roles, su ficha de barbero y sus
  * turnos.
  */
 
@@ -25,11 +25,16 @@ export const ROLE_LABELS: Readonly<Record<RoleCode, string>> = {
 };
 
 export interface UserAccess {
+  /** Perfil activo. Si no lo está, la base ignora sus roles y aquí todo es falso. */
+  isActive: boolean;
+  /** Roles asignados, aunque el perfil esté inactivo. */
   roles: RoleCode[];
   /** Rol barber y ficha de barbero activa (como lo exige la base). */
   isBarber: boolean;
   /** `barbers.id` de su ficha activa; nulo si no es barbero. */
   barberId: string | null;
+  /** Rol cashier, con o sin turno abierto. */
+  isCashier: boolean;
   /** Rol cashier y un turno abierto a su nombre. */
   isCashierOnShift: boolean;
   /** Rol admin (hoy, el dueño). */
@@ -44,12 +49,36 @@ export interface UserAccess {
   /** Toda operación de caja exige turno abierto. */
   canOperateCash: boolean;
   canOpenShift: boolean;
-  /** Consultar y dar de alta clientes: barbero, cajero en turno o administrador (0014). */
+  /** Consultar y dar de alta clientes: barbero, cajero (con o sin turno) o administrador (0016). */
   canManageCustomers: boolean;
   /** Editar clientes: cajero en turno o administrador. El barbero no edita (0014). */
   canEditCustomers: boolean;
   /** Leer el catálogo de servicios: barbero, cajero en turno o administrador (0014). */
   canViewServices: boolean;
+}
+
+export const INACTIVE_USER_MESSAGE =
+  "Tu usuario está desactivado. Pide al administrador que lo reactive.";
+
+/**
+ * Por qué no puede registrar o editar clientes, en palabras del usuario. La base
+ * responde lo mismo a cualquier falta de permiso (42501 o 0 filas), así que el
+ * motivo se deduce de su perfil y sus roles. Nulo si nada lo explica.
+ */
+export function customerDenialReason(access: UserAccess, action: "create" | "edit"): string | null {
+  if (!access.isActive) return INACTIVE_USER_MESSAGE;
+
+  if (!access.canManageCustomers) {
+    return access.roles.includes("barber")
+      ? "Tienes rol de barbero, pero no una ficha de barbero activa. Pide al administrador que la revise."
+      : "Tu usuario no tiene un rol que permita trabajar con clientes: barbero, cajero o administrador.";
+  }
+  if (action === "edit" && !access.canEditCustomers) {
+    return access.isCashier
+      ? "Para editar clientes necesitas un turno abierto."
+      : "Los barberos no editan clientes. Pídeselo al cajero en turno o al administrador.";
+  }
+  return null;
 }
 
 export type UserAccessResult = { ok: true; value: UserAccess } | { ok: false; error: AppError };
@@ -70,7 +99,8 @@ function rowsOf(data: unknown): Record<string, unknown>[] {
 export async function getUserAccess(userId: string): Promise<UserAccessResult> {
   try {
     const supabase = await createClient();
-    const [roles, profileRoles, barber, openShift] = await Promise.all([
+    const [profile, roles, profileRoles, barber, openShift] = await Promise.all([
+      supabase.from("profiles").select("is_active").eq("id", userId).limit(1),
       supabase.from("roles").select("id, code"),
       supabase.from("profile_roles").select("role_id").eq("profile_id", userId),
       supabase.from("barbers").select("id").eq("profile_id", userId).eq("is_active", true).limit(1),
@@ -82,7 +112,8 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
         .limit(1),
     ]);
 
-    const failed = roles.error ?? profileRoles.error ?? barber.error ?? openShift.error;
+    const failed =
+      profile.error ?? roles.error ?? profileRoles.error ?? barber.error ?? openShift.error;
     if (failed) {
       const error = toAppError(failed);
       console.error(`[permisos] No se pudieron leer los permisos: ${error.technicalMessage}`);
@@ -94,21 +125,26 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
       .map((row) => codeById.get(row.role_id))
       .filter(isRoleCode);
 
+    // Igual que has_role en la base: sin perfil activo, ningún rol cuenta.
+    const isActive = rowsOf(profile.data)[0]?.is_active === true;
+    const hasRole = (role: RoleCode) => isActive && userRoles.includes(role);
+
     const ownBarberId = rowsOf(barber.data)[0]?.id;
-    const barberId =
-      userRoles.includes("barber") && typeof ownBarberId === "string" ? ownBarberId : null;
+    const barberId = hasRole("barber") && typeof ownBarberId === "string" ? ownBarberId : null;
     const isBarber = barberId !== null;
-    const isCashier = userRoles.includes("cashier");
+    const isCashier = hasRole("cashier");
     const isCashierOnShift = isCashier && rowsOf(openShift.data).length > 0;
-    const isAdmin = userRoles.includes("admin");
+    const isAdmin = hasRole("admin");
     const isStaff = isBarber || isCashierOnShift || isAdmin;
 
     return {
       ok: true,
       value: {
+        isActive,
         roles: userRoles,
         isBarber,
         barberId,
+        isCashier,
         isCashierOnShift,
         isAdmin,
         canViewAgenda: isStaff,
@@ -117,7 +153,7 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
         canCancelOwnAppointments: isBarber,
         canOperateCash: isCashierOnShift,
         canOpenShift: isCashier && !isCashierOnShift,
-        canManageCustomers: isStaff,
+        canManageCustomers: isStaff || isCashier,
         canEditCustomers: isCashierOnShift || isAdmin,
         canViewServices: isStaff,
       },
