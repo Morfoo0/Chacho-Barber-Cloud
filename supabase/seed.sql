@@ -8,7 +8,7 @@
 -- Se ejecuta como postgres (SQL Editor o `supabase db reset`), que es dueño de
 -- las tablas y no está limitado por RLS.
 --
--- Requiere las migraciones 0001 a 0015.
+-- Requiere las migraciones 0001 a 0017.
 --
 -- Escenario de caja (Sprint 4; horas escritas con desfase -06, que siguen siendo
 -- instantes válidos. La barbería está en America/Mazatlan, -07: las citas de la
@@ -105,15 +105,20 @@ insert into public.barbers (id, profile_id, display_name, commission_rate) value
   ('20000000-0000-4000-8000-000000000005', '10000000-0000-4000-8000-000000000005', 'Barbero Prueba Cuatro',  55)
 on conflict do nothing;
 
--- Los dos servicios reales los carga la migración 0014 con estos mismos ids (y
--- 0015 les pone su duración). Se repiten aquí para que el seed sea
--- autosuficiente; con las migraciones aplicadas, este insert no hace nada. level
--- y duration_minutes son obligatorios aunque la fila ya exista (PostgreSQL revisa NOT NULL antes que el conflicto), y el conflicto
--- es solo por id: un "Corte grande" con otro id daría error en vez de pasar
--- en silencio.
-insert into public.services (id, name, price, level, duration_minutes) values
-  ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170, 'large', 40),
-  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium', 40)
+-- La sección "Cortes" la crea la migración 0017, y los dos servicios reales, la
+-- 0014 (0015 les pone su duración), con estos mismos ids. Se repiten aquí para
+-- que el seed sea autosuficiente; con las migraciones aplicadas, estos insert no
+-- hacen nada. section_id y duration_minutes son obligatorios aunque la fila ya
+-- exista (PostgreSQL revisa NOT NULL antes que el conflicto), y el conflicto es
+-- solo por id: un "Corte grande" con otro id daría error en vez de pasar en
+-- silencio.
+insert into public.service_sections (id, name, sort_order) values
+  ('31000000-0000-4000-8000-000000000001', 'Cortes', 1)
+on conflict (id) do nothing;
+
+insert into public.services (id, name, price, level, duration_minutes, section_id) values
+  ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170, 'large', 40, '31000000-0000-4000-8000-000000000001'),
+  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium', 40, '31000000-0000-4000-8000-000000000001')
 on conflict (id) do nothing;
 
 insert into public.products (id, name, sale_price) values
@@ -431,11 +436,12 @@ insert into public.appointments (
 on conflict do nothing;
 
 insert into public.appointments (
-  id, customer_id, barber_id, scheduled_at, ends_at, status, cancelled_at, cancelled_by, cancellation_reason, created_by
+  id, customer_id, barber_id, scheduled_at, ends_at, status, cancelled_at, cancelled_by, cancellation_reason_id,
+  cancellation_note, created_by
 ) values
   ('43000000-0000-4000-8000-000000000008', '50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000003',
    '2026-12-14 10:00-07', '2026-12-14 10:40-07', 'cancelled', '2026-12-12 18:30-07',
-   '10000000-0000-4000-8000-000000000007', 'El cliente avisó que no podrá venir (prueba)',
+   '10000000-0000-4000-8000-000000000007', '32000000-0000-4000-8000-000000000003', 'Avisó que no podrá venir (prueba)',
    '10000000-0000-4000-8000-000000000006')
 on conflict do nothing;
 

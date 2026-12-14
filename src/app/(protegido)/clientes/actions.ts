@@ -1,15 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { CustomerFormState, CustomerFormValues } from "@/components/forms/CustomerForm";
+import type {
+  CustomerFormState,
+  CustomerFormValues,
+  SavedCustomer,
+} from "@/components/forms/CustomerForm";
 import { DEFAULT_USER_MESSAGES, type AppError } from "@/lib/utils/errors";
-import { validateCustomerInput } from "@/lib/validations";
+import { splitFullName, validateCustomerInput } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
-import { createCustomer, updateCustomer } from "@/services/clientes";
+import { createCustomer, updateCustomer, type Customer } from "@/services/clientes";
 import { customerDenialReason, getUserAccess } from "@/services/permissions";
 
 /**
- * Server Actions de /clientes. Validan en el servidor (aunque el navegador ya
+ * Server Actions de clientes, también del alta desde la agenda. Validan en el servidor (aunque el navegador ya
  * lo haya hecho); quién puede dar de alta o editar lo decide la base
  * (0014 y 0016).
  */
@@ -23,14 +27,19 @@ function readText(formData: FormData, name: string): string {
 
 function readValues(formData: FormData): CustomerFormValues {
   return {
-    fullName: readText(formData, "fullName"),
+    firstName: readText(formData, "firstName"),
+    lastName: readText(formData, "lastName"),
     phone: readText(formData, "phone"),
     notes: readText(formData, "notes"),
   };
 }
 
 function errorState(values: CustomerFormValues, error: string): CustomerFormState {
-  return { values, error, fieldErrors: {}, success: null };
+  return { values, error, fieldErrors: {}, success: null, saved: null };
+}
+
+function toSaved({ id, fullName, phone }: Customer): SavedCustomer {
+  return { id, fullName, phone };
 }
 
 /**
@@ -57,7 +66,7 @@ export async function createCustomerAction(
 
   const checked = validateCustomerInput(values);
   if (!checked.ok) {
-    return { values, error: null, fieldErrors: checked.fieldErrors, success: null };
+    return { values, error: null, fieldErrors: checked.fieldErrors, success: null, saved: null };
   }
 
   const result = await createCustomer(checked.value, user.id);
@@ -67,10 +76,11 @@ export async function createCustomerAction(
 
   revalidatePath("/clientes");
   return {
-    values: { fullName: "", phone: "", notes: "" },
+    values: { firstName: "", lastName: "", phone: "", notes: "" },
     error: null,
     fieldErrors: {},
     success: `Cliente registrado: ${result.value.fullName}.`,
+    saved: toSaved(result.value),
   };
 }
 
@@ -87,7 +97,7 @@ export async function updateCustomerAction(
 
   const checked = validateCustomerInput(values);
   if (!checked.ok) {
-    return { values, error: null, fieldErrors: checked.fieldErrors, success: null };
+    return { values, error: null, fieldErrors: checked.fieldErrors, success: null, saved: null };
   }
 
   const result = await updateCustomer(id, checked.value);
@@ -98,12 +108,13 @@ export async function updateCustomerAction(
   revalidatePath("/clientes");
   return {
     values: {
-      fullName: result.value.fullName,
+      ...splitFullName(result.value.fullName),
       phone: result.value.phone,
       notes: result.value.notes ?? "",
     },
     error: null,
     fieldErrors: {},
     success: "Cambios guardados.",
+    saved: toSaved(result.value),
   };
 }

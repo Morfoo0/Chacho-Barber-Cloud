@@ -2,20 +2,24 @@ import { PHONE_DIGITS, validatePhone } from "./phone";
 import { validateRequiredText } from "./required-text";
 import { invalid, valid, type ValidationResult } from "./types";
 
-/** Límites de captura de la app (la base solo exige que el nombre no esté vacío). */
-export const CUSTOMER_NAME_MAX_LENGTH = 120;
+/**
+ * Límites de captura de la app. El del nombre aplica a cada campo (nombre y
+ * apellidos); la base solo exige al menos dos palabras (migración 0017).
+ */
+export const CUSTOMER_NAME_MAX_LENGTH = 60;
 export const CUSTOMER_NOTES_MAX_LENGTH = 500;
 export const CUSTOMER_SEARCH_MAX_LENGTH = 60;
 
 /** Cliente normalizado, listo para guardarse en `customers`. */
 export interface CustomerInput {
+  /** Nombre y apellidos, unidos con un espacio. */
   fullName: string;
   /** Siempre 10 dígitos (sin +52), como lo exige el CHECK de la base. */
   phone: string;
   notes: string | null;
 }
 
-export type CustomerField = keyof CustomerInput;
+export type CustomerField = "firstName" | "lastName" | "phone" | "notes";
 export type CustomerFieldErrors = Partial<Record<CustomerField, string>>;
 
 export type CustomerInputResult =
@@ -30,32 +34,73 @@ function validateNotes(input: string | null | undefined): ValidationResult<strin
   return valid(value);
 }
 
+/** Nombre o apellidos: obligatorio y con al menos una letra ("." no es un apellido). */
+function validateNamePart(
+  input: string | null | undefined,
+  { label, missing }: { label: string; missing: string },
+): ValidationResult<string> {
+  const text = validateRequiredText(input, { label, maxLength: CUSTOMER_NAME_MAX_LENGTH });
+  if ((input ?? "").trim().length === 0) return invalid(missing);
+  return text.ok && !/\p{L}/u.test(text.value) ? invalid(missing) : text;
+}
+
+/**
+ * Separa un nombre guardado para editarlo en dos campos. Con cuatro palabras o
+ * más, las dos últimas son los apellidos; con menos, todas menos la primera. Es
+ * solo un punto de partida: al guardar, los campos se vuelven a unir, así que una
+ * separación equivocada no cambia el nombre.
+ *
+ * @example
+ * splitFullName("María Luisa Pérez López"); // { firstName: "María Luisa", lastName: "Pérez López" }
+ * splitFullName("Ana Pérez López");         // { firstName: "Ana", lastName: "Pérez López" }
+ * splitFullName("Ana");                     // { firstName: "Ana", lastName: "" }
+ */
+export function splitFullName(fullName: string): { firstName: string; lastName: string } {
+  const words = fullName.trim().split(/\s+/);
+  const firstWords = words.length >= 4 ? words.length - 2 : 1;
+  return {
+    firstName: words.slice(0, firstWords).join(" "),
+    lastName: words.slice(firstWords).join(" "),
+  };
+}
+
 /**
  * Valida y normaliza el alta o la edición de un cliente.
+ * Nombre y apellidos son obligatorios y se guardan juntos en `full_name`.
  * El teléfono acepta +52 y separadores, y se guarda como 10 dígitos.
  */
 export function validateCustomerInput(input: {
-  fullName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
   phone?: string | null;
   notes?: string | null;
 }): CustomerInputResult {
-  const fullName = validateRequiredText(input.fullName, {
+  const firstName = validateNamePart(input.firstName, {
     label: "El nombre",
-    maxLength: CUSTOMER_NAME_MAX_LENGTH,
+    missing: "El nombre es obligatorio.",
+  });
+  const lastName = validateNamePart(input.lastName, {
+    label: "El apellido",
+    missing: "Escribe al menos un apellido.",
   });
   const phone = validatePhone(input.phone);
   const notes = validateNotes(input.notes);
 
-  if (fullName.ok && phone.ok && notes.ok) {
+  if (firstName.ok && lastName.ok && phone.ok && notes.ok) {
     return {
       ok: true,
-      value: { fullName: fullName.value, phone: phone.value, notes: notes.value },
+      value: {
+        fullName: `${firstName.value} ${lastName.value}`,
+        phone: phone.value,
+        notes: notes.value,
+      },
     };
   }
   return {
     ok: false,
     fieldErrors: {
-      fullName: fullName.ok ? undefined : fullName.message,
+      firstName: firstName.ok ? undefined : firstName.message,
+      lastName: lastName.ok ? undefined : lastName.message,
       phone: phone.ok ? undefined : phone.message,
       notes: notes.ok ? undefined : notes.message,
     },

@@ -7,9 +7,17 @@ import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import styles from "./CustomerForm.module.css";
 
 export interface CustomerFormValues {
-  fullName: string;
+  firstName: string;
+  lastName: string;
   phone: string;
   notes: string;
+}
+
+/** Cliente recién guardado, como lo devuelve la base. */
+export interface SavedCustomer {
+  id: string;
+  fullName: string;
+  phone: string;
 }
 
 export interface CustomerFormState {
@@ -20,10 +28,13 @@ export interface CustomerFormState {
   fieldErrors: Partial<Record<keyof CustomerFormValues, string>>;
   /** Mensaje de éxito. */
   success: string | null;
+  /** El cliente guardado; nulo si todavía no se guarda o hubo un error. */
+  saved: SavedCustomer | null;
 }
 
 export const EMPTY_CUSTOMER_FORM_VALUES: CustomerFormValues = {
-  fullName: "",
+  firstName: "",
+  lastName: "",
   phone: "",
   notes: "",
 };
@@ -31,7 +42,7 @@ export const EMPTY_CUSTOMER_FORM_VALUES: CustomerFormValues = {
 export function initialCustomerFormState(
   values: CustomerFormValues = EMPTY_CUSTOMER_FORM_VALUES,
 ): CustomerFormState {
-  return { values, error: null, fieldErrors: {}, success: null };
+  return { values, error: null, fieldErrors: {}, success: null, saved: null };
 }
 
 export interface CustomerFormProps {
@@ -40,6 +51,10 @@ export interface CustomerFormProps {
   /** Para editar: id del cliente (se envía como campo oculto "id"). */
   customerId?: string;
   initialValues?: CustomerFormValues;
+  /** Falso para una captura rápida, sin notas. */
+  showNotes?: boolean;
+  /** Se llama después de guardar (p. ej. para cerrar la ventana y elegir al cliente). */
+  onSaved?: (customer: SavedCustomer) => void;
   submitLabel: string;
   pendingLabel: string;
 }
@@ -52,11 +67,17 @@ export function CustomerForm({
   action,
   customerId,
   initialValues,
+  showNotes = true,
+  onSaved,
   submitLabel,
   pendingLabel,
 }: CustomerFormProps) {
   const [state, formAction, pending] = useActionState(
-    action,
+    async (previous: CustomerFormState, formData: FormData) => {
+      const next = await action(previous, formData);
+      if (next.saved) onSaved?.(next.saved);
+      return next;
+    },
     initialCustomerFormState(initialValues),
   );
   const baseId = useId();
@@ -72,13 +93,22 @@ export function CustomerForm({
       ) : null}
       <div className={styles.fields}>
         <FormField
-          id={`${baseId}-fullName`}
-          name="fullName"
+          id={`${baseId}-firstName`}
+          name="firstName"
           label="Nombre"
           autoComplete="off"
           required
-          defaultValue={state.values.fullName}
-          error={state.fieldErrors.fullName}
+          defaultValue={state.values.firstName}
+          error={state.fieldErrors.firstName}
+        />
+        <FormField
+          id={`${baseId}-lastName`}
+          name="lastName"
+          label="Apellidos"
+          autoComplete="off"
+          required
+          defaultValue={state.values.lastName}
+          error={state.fieldErrors.lastName}
         />
         <FormField
           id={`${baseId}-phone`}
@@ -91,14 +121,16 @@ export function CustomerForm({
           defaultValue={state.values.phone}
           error={state.fieldErrors.phone}
         />
-        <FormField
-          id={`${baseId}-notes`}
-          name="notes"
-          label="Notas"
-          autoComplete="off"
-          defaultValue={state.values.notes}
-          error={state.fieldErrors.notes}
-        />
+        {showNotes ? (
+          <FormField
+            id={`${baseId}-notes`}
+            name="notes"
+            label="Notas"
+            autoComplete="off"
+            defaultValue={state.values.notes}
+            error={state.fieldErrors.notes}
+          />
+        ) : null}
       </div>
       <div>
         <Button type="submit" disabled={pending}>

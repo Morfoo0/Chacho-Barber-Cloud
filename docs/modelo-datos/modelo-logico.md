@@ -45,11 +45,12 @@ Operaciones: alta, cambio de porcentaje (solo afecta cortes futuros), desactivac
 
 ### 4. Servicios
 
-| Entidad    | Rol en el módulo                          |
-| ---------- | ----------------------------------------- |
-| `services` | Tipos de corte con precio único por tipo. |
+| Entidad            | Rol en el módulo                                      |
+| ------------------ | ----------------------------------------------------- |
+| `services`         | Servicios con sección, precio único y duración.       |
+| `service_sections` | Secciones del catálogo (p. ej. Cortes), con su orden. |
 
-Operaciones: alta, cambio de precio (solo afecta ventas futuras), desactivación. Spa fuera de alcance.
+Operaciones: alta, cambio de precio (solo afecta ventas futuras), cambio de sección, desactivación. Las hacen el administrador y el encargado en `/catalogo` (migración `0017`). Una sección con servicios activos no se desactiva, y un servicio activo no queda en una sección inactiva. Spa fuera de alcance.
 
 ### 5. Citas
 
@@ -57,8 +58,9 @@ Operaciones: alta, cambio de precio (solo afecta ventas futuras), desactivación
 | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `appointments`         | Cita registrada a partir de WhatsApp, o walk-in (cliente sin cita). Guarda el horario reservado y la hora real. |
 | `appointment_services` | Servicio(s) y costo informado.                                                                                  |
+| `cancellation_reasons` | Motivos para cancelar una cita. El motivo `otro` exige una nota. Siempre queda al menos uno activo.             |
 
-Operaciones: crear, registrar walk-in, modificar o reasignar, iniciar, terminar, cancelar (lógico), generar el texto de confirmación de WhatsApp (solo lectura: barbero, fecha y hora, servicio y costo; no se guarda ni se envía), cobrar la cita (pasa al módulo de ventas).
+Operaciones: crear, registrar walk-in, modificar o reasignar, iniciar, terminar, cancelar (lógico, con un motivo de la lista), administrar los motivos de cancelación (administrador y encargado), generar el texto de confirmación de WhatsApp (solo lectura: barbero, fecha y hora, servicio y costo; no se guarda ni se envía), cobrar la cita (pasa al módulo de ventas).
 
 ### 6. Caja
 
@@ -190,7 +192,7 @@ Cada operación se implementa como una función PostgreSQL (RPC) que hace todo o
 | T3  | **Cobrar ticket**                                                       | `sales`, `sale_discounts`, `sale_payments`, `tips`, `commissions`, `inventory_movements`, `appointments`      | Turno abierto; descuentos autorizados por el dueño (rol `admin`) y no mayores a la línea; Σ pagos = Σ líneas − Σ descuentos + Σ propinas; comprobante en pagos con tarjeta; crea una comisión `earned` por línea de servicio sobre el precio sin descuento; crea la salida de inventario por línea de producto; marca la cita terminada (`completed`) como `paid`. |
 | T4  | **Cancelar ticket no cobrado**                                          | `sales`                                                                                                       | Solo `open`; guarda quién y cuándo.                                                                                                                                                                                                                                                                                                                                |
 | T5  | **Anular ticket cobrado**                                               | `sales`, `commissions`                                                                                        | Solo `paid`; motivo obligatorio; guarda `voided_at` y `voided_by`; crea una comisión `reversal` (negativa) por cada comisión `earned` del ticket, sin borrar ni editar la original. Quién puede anular y qué pasa con efectivo, inventario y propinas: ⚠️ **[P32]**.                                                                                               |
-| T6  | **Cancelar cita**                                                       | `appointments`                                                                                                | Solo `scheduled` (cajero en turno y administrador, también `in_progress`); motivo obligatorio; guarda `cancelled_by` y `cancelled_at`. ⚠️ **[P3]**                                                                                                                                                                                                                 |
+| T6  | **Cancelar cita**                                                       | `appointments`                                                                                                | Solo `scheduled` (cajero en turno y administrador, también `in_progress`); motivo obligatorio, activo y de `cancellation_reasons`; nota obligatoria si es `otro` (máximo 120 caracteres). La base guarda `cancelled_by` y `cancelled_at` con la sesión. ⚠️ **[P3]**                                                                                                |
 | T7  | **Registrar préstamo o recarga**                                        | `barber_deductions`, `cash_movements` (si sale efectivo)                                                      | Turno abierto si sale de caja; `deduction_type` = `loan` o `recharge`; queda pendiente hasta la liquidación, donde se descuenta. ⚠️ **[P22]**                                                                                                                                                                                                                      |
 | T8  | **Liquidación semanal**                                                 | `barber_settlements`, `commissions`, `tips`, `barber_deductions`, `barber_pending_balances`, `cash_movements` | Sin traslape de periodos; liga las filas pendientes del periodo; si se paga menos del total, crea el saldo pendiente con origen en esta liquidación; bloquea las filas para que no entren en dos liquidaciones.                                                                                                                                                    |
 | T9  | **Pago a cajero**                                                       | `cashier_payments`, `cash_movements`                                                                          | Un pago por turno cerrado; tarifa vigente según el tipo de turno ($200 lunes a sábado, $300 domingo); no se paga dos veces el mismo turno.                                                                                                                                                                                                                         |
@@ -206,19 +208,24 @@ Cada operación se implementa como una función PostgreSQL (RPC) que hace todo o
 
 Solo se incluye lo que dicen las fuentes. "?" = pendiente de definir (**[P30]**). Una persona con varios roles tiene la suma de sus permisos (P5).
 
-| Operación                                              | Barbero      | Cajero en turno | Encargado | Administrador       |
-| ------------------------------------------------------ | ------------ | --------------- | --------- | ------------------- |
-| Crear cita                                             | ✅ (para él) | ✅              | ?         | ✅                  |
-| Modificar cita                                         | ❌           | ✅              | ?         | ✅                  |
-| Eliminar (cancelar) cita                               | ✅ ⚠️ [P3]   | ✅              | ?         | ✅                  |
-| Ver agenda                                             | ✅ (la suya) | ✅ (todas)      | ?         | ✅ (todas)          |
-| Registrar y buscar clientes                            | ?            | ?               | ?         | ?                   |
-| Abrir y cerrar turno, cobrar, movimientos de caja      | ❌           | ✅              | ?         | ?                   |
-| Autorizar descuentos                                   | ❌           | ❌              | ❌        | ✅ (dueño) ⚠️ [P33] |
-| Anular ticket cobrado                                  | ?            | ? ⚠️ [P32]      | ?         | ?                   |
-| Corte diario                                           | ❌           | ?               | ?         | ?                   |
-| Liquidación de barberos y pago de cajeros              | ❌           | ?               | ?         | ?                   |
-| Catálogos (servicios, productos, porcentajes, tarifas) | ❌           | ?               | ?         | ?                   |
-| Reportes                                               | ?            | ?               | ?         | ?                   |
+| Operación                                              | Barbero        | Cajero en turno        | Encargado                | Administrador       |
+| ------------------------------------------------------ | -------------- | ---------------------- | ------------------------ | ------------------- |
+| Crear cita                                             | ✅ (para él)   | ✅                     | ❌                       | ✅                  |
+| Modificar cita                                         | ❌             | ✅                     | ❌                       | ✅                  |
+| Eliminar (cancelar) cita                               | ✅ ⚠️ [P3]     | ✅                     | ❌                       | ✅                  |
+| Ver quién canceló una cita                             | Solo si fue él | ✅                     | ✅                       | ✅                  |
+| Ver agenda                                             | ✅ (la suya)   | ✅ (todas)             | ✅ (todas, solo lectura) | ✅ (todas)          |
+| Buscar clientes                                        | ✅             | ✅ (también sin turno) | ✅                       | ✅                  |
+| Registrar clientes                                     | ✅             | ✅ (también sin turno) | ❌                       | ✅                  |
+| Editar clientes                                        | ❌             | ✅                     | ❌                       | ✅                  |
+| Abrir y cerrar turno, cobrar, movimientos de caja      | ❌             | ✅                     | ?                        | ?                   |
+| Autorizar descuentos                                   | ❌             | ❌                     | ❌                       | ✅ (dueño) ⚠️ [P33] |
+| Anular ticket cobrado                                  | ?              | ? ⚠️ [P32]             | ?                        | ?                   |
+| Corte diario                                           | ❌             | ?                      | ?                        | ?                   |
+| Liquidación de barberos y pago de cajeros              | ❌             | ?                      | ?                        | ?                   |
+| Secciones, servicios, precios y motivos de cancelación | ❌             | ❌                     | ✅                       | ✅                  |
+| Leer los porcentajes de comisión                       | Solo el suyo   | ✅ (pago semanal)      | ❌                       | ✅                  |
+| Catálogos (productos, porcentajes, tarifas)            | ❌             | ?                      | ?                        | ?                   |
+| Reportes                                               | ?              | ?                      | ?                        | ?                   |
 
 "Cajero en turno" = el usuario es `cash_shifts.cashier_id` de un turno con `status = 'open'`.

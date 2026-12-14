@@ -12,7 +12,7 @@ import {
   isUuid,
   parseCustomerSearch,
   validateAppointmentInput,
-  validateCancellationReason,
+  validateCancellation,
   type AppointmentInput,
   type AppointmentRules,
 } from "@/lib/validations";
@@ -24,10 +24,11 @@ import {
   type AppointmentChange,
 } from "@/services/citas";
 import { searchCustomers } from "@/services/clientes";
+import { listCancellationReasons } from "@/services/motivos";
 
 /**
  * Server Actions de /agenda. Validan en el servidor; quién puede crear,
- * modificar o cancelar, y si hay traslape, lo decide la base (0013 y 0015).
+ * modificar o cancelar, y si hay traslape, lo decide la base (0013, 0015 y 0017).
  */
 
 function readText(formData: FormData, name: string): string {
@@ -109,27 +110,32 @@ export async function changeStatusAction(
 ): Promise<AppointmentActionState> {
   const id = readText(formData, "id");
   const status = readText(formData, "status");
-  const reason = readText(formData, "reason");
+  const fail = (error: string): AppointmentActionState => ({ error, fieldErrors: {} });
 
-  if (!(await getCurrentUser())) return { error: DEFAULT_USER_MESSAGES.UNAUTHORIZED, reason };
-  if (!isUuid(id)) return { error: DEFAULT_USER_MESSAGES.VALIDATION, reason };
+  if (!(await getCurrentUser())) return fail(DEFAULT_USER_MESSAGES.UNAUTHORIZED);
+  if (!isUuid(id)) return fail(DEFAULT_USER_MESSAGES.VALIDATION);
 
   let change: AppointmentChange;
   if (status === "cancelled") {
-    const checked = validateCancellationReason(reason);
-    if (!checked.ok) return { error: checked.message, reason };
-    change = { status, reason: checked.value };
+    const reasons = await listCancellationReasons();
+    if (!reasons.ok) return fail(reasons.error.userMessage);
+    const checked = validateCancellation(
+      { reasonId: readText(formData, "reasonId"), note: readText(formData, "note") },
+      reasons.value.filter((reason) => reason.isActive),
+    );
+    if (!checked.ok) return { error: null, fieldErrors: checked.fieldErrors };
+    change = { status, ...checked.value };
   } else if (status === "in_progress" || status === "completed") {
     change = { status };
   } else {
-    return { error: DEFAULT_USER_MESSAGES.VALIDATION, reason };
+    return fail(DEFAULT_USER_MESSAGES.VALIDATION);
   }
 
   const result = await changeAppointmentStatus(id, change);
-  if (!result.ok) return { error: result.error.userMessage, reason };
+  if (!result.ok) return fail(result.error.userMessage);
 
   revalidatePath("/agenda");
-  return { error: null, reason: "" };
+  return { error: null, fieldErrors: {} };
 }
 
 /** Busca clientes ya registrados para elegir uno en la cita. */

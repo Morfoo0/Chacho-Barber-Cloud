@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import { FormField } from "@/components/forms/FormField";
 import { SelectField } from "@/components/forms/SelectField";
 import { Button } from "@/components/ui/Button";
@@ -25,19 +24,22 @@ export interface CustomerPickerProps {
   onChange: (customer: CustomerOption | null) => void;
   /** Server Action que busca por nombre o teléfono. */
   searchAction: (query: string) => Promise<CustomerSearchResult>;
+  /** Abre la captura de un cliente nuevo. */
+  onAddCustomer: () => void;
   required: boolean;
   error?: string | null;
 }
 
 /**
- * Elige un cliente YA REGISTRADO. La agenda no crea clientes: si no aparece, se
- * da de alta en /clientes.
+ * Busca y elige un cliente registrado. Si no aparece, "Agregar cliente" avisa a
+ * quien usa este componente para que abra la captura (fuera del formulario).
  */
 export function CustomerPicker({
   id,
   value,
   onChange,
   searchAction,
+  onAddCustomer,
   required,
   error,
 }: CustomerPickerProps) {
@@ -78,6 +80,9 @@ export function CustomerPicker({
         <Button variant="secondary" onClick={search} disabled={pending}>
           {pending ? "Buscando…" : "Buscar"}
         </Button>
+        <Button variant="secondary" onClick={onAddCustomer}>
+          Agregar cliente
+        </Button>
       </div>
       <SelectField
         id={id}
@@ -96,10 +101,9 @@ export function CustomerPicker({
       <p role="status" className={styles.hint}>
         {result && !result.error
           ? found.length === 0
-            ? "Sin resultados. "
-            : `${found.length} ${found.length === 1 ? "cliente encontrado" : "clientes encontrados"}. Elígelo en la lista. `
+            ? "Sin resultados. Si es nuevo, usa Agregar cliente."
+            : `${found.length} ${found.length === 1 ? "cliente encontrado" : "clientes encontrados"}. Elígelo en la lista.`
           : ""}
-        ¿Es nuevo? <Link href="/clientes">Regístralo primero en Clientes</Link>.
       </p>
     </div>
   );

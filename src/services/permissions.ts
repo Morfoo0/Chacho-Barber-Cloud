@@ -7,7 +7,7 @@ import { toAppError, type AppError } from "@/lib/utils/errors";
  *
  * IMPORTANTE: esto es solo una capa de experiencia (ocultar botones). La
  * barrera real está en la base de datos (RLS, privilegios y triggers de las
- * migraciones 0013 a 0016): aunque alguien llame a la API directamente, las
+ * migraciones 0013 a 0017): aunque alguien llame a la API directamente, las
  * mismas reglas se cumplen. Ver docs/seguridad.md.
  *
  * Las consultas usan el cliente con la clave publicable y la sesión del
@@ -39,8 +39,11 @@ export interface UserAccess {
   isCashierOnShift: boolean;
   /** Rol admin (hoy, el dueño). */
   isAdmin: boolean;
-  /** Ver la agenda: el barbero, la suya; cajero en turno y administrador, todas (0015). */
+  /** Ver la agenda: al menos la propia. */
   canViewAgenda: boolean;
+  /** Ver la agenda de todos: cajero en turno, administrador (0015) y encargado (0017). */
+  canViewAllAppointments: boolean;
+  /** Barbero (para sí mismo), cajero en turno o administrador. El encargado no (0017). */
   canCreateAppointments: boolean;
   /** Modificar, reasignar, iniciar, terminar y registrar walk-ins: cajero en turno o administrador (0015). */
   canModifyAppointments: boolean;
@@ -49,34 +52,44 @@ export interface UserAccess {
   /** Toda operación de caja exige turno abierto. */
   canOperateCash: boolean;
   canOpenShift: boolean;
-  /** Consultar y dar de alta clientes: barbero, cajero (con o sin turno) o administrador (0016). */
-  canManageCustomers: boolean;
+  /** Buscar clientes: barbero, cajero (con o sin turno), administrador (0016) o encargado (0017). */
+  canViewCustomers: boolean;
+  /** Dar de alta clientes: los mismos, menos el encargado (0016). */
+  canCreateCustomers: boolean;
   /** Editar clientes: cajero en turno o administrador. El barbero no edita (0014). */
   canEditCustomers: boolean;
-  /** Leer el catálogo de servicios: barbero, cajero en turno o administrador (0014). */
+  /** Leer el catálogo: todo el personal activo, con o sin turno (0017). */
   canViewServices: boolean;
+  /** Crear, editar y desactivar secciones, servicios y motivos de cancelación: administrador o encargado (0017). */
+  canManageCatalog: boolean;
 }
 
 export const INACTIVE_USER_MESSAGE =
   "Tu usuario está desactivado. Pide al administrador que lo reactive.";
 
 /**
- * Por qué no puede registrar o editar clientes, en palabras del usuario. La base
+ * Por qué no puede ver, registrar o editar clientes, en palabras del usuario. La base
  * responde lo mismo a cualquier falta de permiso (42501 o 0 filas), así que el
  * motivo se deduce de su perfil y sus roles. Nulo si nada lo explica.
  */
-export function customerDenialReason(access: UserAccess, action: "create" | "edit"): string | null {
+export function customerDenialReason(
+  access: UserAccess,
+  action: "view" | "create" | "edit",
+): string | null {
   if (!access.isActive) return INACTIVE_USER_MESSAGE;
 
-  if (!access.canManageCustomers) {
+  if (!access.canViewCustomers) {
     return access.roles.includes("barber")
       ? "Tienes rol de barbero, pero no una ficha de barbero activa. Pide al administrador que la revise."
-      : "Tu usuario no tiene un rol que permita trabajar con clientes: barbero, cajero o administrador.";
+      : "Tu usuario no tiene un rol que permita trabajar con clientes: barbero, cajero, encargado o administrador.";
+  }
+  if (action === "create" && !access.canCreateCustomers) {
+    return "El encargado consulta clientes, pero no los registra. Pídeselo al cajero o al administrador.";
   }
   if (action === "edit" && !access.canEditCustomers) {
     return access.isCashier
       ? "Para editar clientes necesitas un turno abierto."
-      : "Los barberos no editan clientes. Pídeselo al cajero en turno o al administrador.";
+      : "Solo el cajero en turno y el administrador editan clientes.";
   }
   return null;
 }
@@ -135,6 +148,7 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
     const isCashier = hasRole("cashier");
     const isCashierOnShift = isCashier && rowsOf(openShift.data).length > 0;
     const isAdmin = hasRole("admin");
+    const isManager = hasRole("manager");
     const isStaff = isBarber || isCashierOnShift || isAdmin;
 
     return {
@@ -147,15 +161,18 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
         isCashier,
         isCashierOnShift,
         isAdmin,
-        canViewAgenda: isStaff,
+        canViewAgenda: isStaff || isManager,
+        canViewAllAppointments: isCashierOnShift || isAdmin || isManager,
         canCreateAppointments: isStaff,
         canModifyAppointments: isCashierOnShift || isAdmin,
         canCancelOwnAppointments: isBarber,
         canOperateCash: isCashierOnShift,
         canOpenShift: isCashier && !isCashierOnShift,
-        canManageCustomers: isStaff || isCashier,
+        canViewCustomers: isStaff || isCashier || isManager,
+        canCreateCustomers: isStaff || isCashier,
         canEditCustomers: isCashierOnShift || isAdmin,
-        canViewServices: isStaff,
+        canViewServices: isActive && userRoles.length > 0,
+        canManageCatalog: isAdmin || isManager,
       },
     };
   } catch (error) {

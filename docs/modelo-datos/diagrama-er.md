@@ -1,6 +1,6 @@
 # Diagrama entidad-relación
 
-Modelo de datos de Chacho Barber Cloud. Diseñado en el Sprint 3 y actualizado en el Sprint 4 (2026-12-10) con las respuestas del dueño a P1, P5, P6, P9, P11, P13 y P18.
+Modelo de datos de Chacho Barber Cloud. Diseñado en el Sprint 3 y actualizado en el Sprint 4 (2026-12-10) con las respuestas del dueño a P1, P5, P6, P9, P11, P13 y P18, y con las tablas de la migración `0017` (`service_sections` y `cancellation_reasons`).
 
 - Detalle de columnas y restricciones: [diccionario-datos.md](diccionario-datos.md)
 - Agrupación por módulo y transacciones: [modelo-logico.md](modelo-logico.md)
@@ -49,8 +49,15 @@ erDiagram
         numeric commission_rate "55 o 100"
         bool is_active
     }
+    service_sections {
+        uuid id PK
+        text name UK
+        int sort_order
+        bool is_active
+    }
     services {
         uuid id PK
+        uuid section_id FK
         text name UK
         numeric price
         int duration_minutes
@@ -58,6 +65,13 @@ erDiagram
     }
 
     %% ===== Citas =====
+    cancellation_reasons {
+        uuid id PK
+        text code UK "otro exige nota"
+        text name UK
+        int sort_order
+        bool is_active
+    }
     appointments {
         uuid id PK
         uuid customer_id FK
@@ -71,6 +85,8 @@ erDiagram
         text status "scheduled, in_progress, completed, paid, cancelled"
         timestamptz cancelled_at
         uuid cancelled_by FK
+        uuid cancellation_reason_id FK
+        text cancellation_note
     }
     appointment_services {
         uuid id PK
@@ -270,6 +286,8 @@ erDiagram
 
     customers |o--o{ appointments : "agenda"
     barbers ||--o{ appointments : "atiende"
+    cancellation_reasons |o--o{ appointments : "motivo de cancelación"
+    service_sections ||--o{ services : "agrupa"
     appointments ||--|{ appointment_services : "incluye"
     services ||--o{ appointment_services : "se agenda como"
 
@@ -316,14 +334,14 @@ erDiagram
     products ||--o{ purchase_items : "se compra como"
 ```
 
-## Entidades (29)
+## Entidades (31)
 
 | Módulo                   | Entidades                                                                           |
 | ------------------------ | ----------------------------------------------------------------------------------- |
 | Autenticación y personal | `roles`, `profiles`, `profile_roles`                                                |
 | Clientes                 | `customers`                                                                         |
-| Barberos y servicios     | `barbers`, `services`                                                               |
-| Citas                    | `appointments`, `appointment_services`                                              |
+| Barberos y servicios     | `barbers`, `service_sections`, `services`                                           |
+| Citas                    | `appointments`, `appointment_services`, `cancellation_reasons`                      |
 | Caja                     | `daily_closings`, `cash_shifts`, `shift_handoffs`, `cash_movements`                 |
 | Ventas                   | `sales`, `sale_items`, `sale_discounts`, `sale_payments`, `tips`                    |
 | Comisiones y liquidación | `commissions`, `barber_settlements`, `barber_deductions`, `barber_pending_balances` |
@@ -331,7 +349,7 @@ erDiagram
 | Inventario y compras     | `products`, `inventory_movements`, `suppliers`, `purchases`, `purchase_items`       |
 | Auditoría                | `audit_logs`                                                                        |
 
-## Relaciones dibujadas (47)
+## Relaciones dibujadas (49)
 
 Se cuentan las líneas de relación del diagrama (incluye la autorrelación `commissions` → `commissions` y las dos relaciones entre `cash_shifts` y `shift_handoffs`). Las columnas de autoría que no se dibujan están en el diccionario.
 
