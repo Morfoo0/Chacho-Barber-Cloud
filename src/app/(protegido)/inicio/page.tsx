@@ -27,12 +27,13 @@ const ACTIONS: ReadonlyArray<{ label: string; allowed: (access: UserAccess) => b
   { label: "Operar la caja (cobros, movimientos, cierre)", allowed: (a) => a.canOperateCash },
 ];
 
-/** Módulos disponibles (Sprint 7). Mismo criterio: solo experiencia. */
+/** Módulos disponibles. Mismo criterio: solo experiencia. */
 const MODULES: ReadonlyArray<{
   href: string;
   label: string;
   allowed: (access: UserAccess) => boolean;
 }> = [
+  { href: "/agenda", label: "Agenda", allowed: (a) => a.canViewAgenda },
   { href: "/clientes", label: "Clientes", allowed: (a) => a.canManageCustomers },
   { href: "/servicios", label: "Servicios", allowed: (a) => a.canViewServices },
 ];

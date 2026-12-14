@@ -8,7 +8,11 @@
 -- Se ejecuta como postgres (SQL Editor o `supabase db reset`), que es dueño de
 -- las tablas y no está limitado por RLS.
 --
--- Escenario (zona horaria de la barbería: -06):
+-- Requiere las migraciones 0001 a 0015.
+--
+-- Escenario de caja (Sprint 4; horas escritas con desfase -06, que siguen siendo
+-- instantes válidos. La barbería está en America/Mazatlan, -07: las citas de la
+-- sección 9 usan ese desfase):
 --   * Lunes 2026-11-30: turno de mañana + tarde, entrega de turno, 5 tickets
 --     (uno con descuento, uno anulado), propinas, una recarga, una compra y
 --     cierre del día CUADRADO (esperado = contado = $620).
@@ -101,15 +105,15 @@ insert into public.barbers (id, profile_id, display_name, commission_rate) value
   ('20000000-0000-4000-8000-000000000005', '10000000-0000-4000-8000-000000000005', 'Barbero Prueba Cuatro',  55)
 on conflict do nothing;
 
--- Los dos servicios reales los carga la migración 0014 con estos mismos ids.
--- Se repiten aquí para que el seed sea autosuficiente; con la migración
--- aplicada, este insert no hace nada. level es obligatorio aunque la fila ya
--- exista (PostgreSQL revisa NOT NULL antes que el conflicto), y el conflicto
+-- Los dos servicios reales los carga la migración 0014 con estos mismos ids (y
+-- 0015 les pone su duración). Se repiten aquí para que el seed sea
+-- autosuficiente; con las migraciones aplicadas, este insert no hace nada. level
+-- y duration_minutes son obligatorios aunque la fila ya exista (PostgreSQL revisa NOT NULL antes que el conflicto), y el conflicto
 -- es solo por id: un "Corte grande" con otro id daría error en vez de pasar
 -- en silencio.
-insert into public.services (id, name, price, level) values
-  ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170, 'large'),
-  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium')
+insert into public.services (id, name, price, level, duration_minutes) values
+  ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170, 'large', 40),
+  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium', 40)
 on conflict (id) do nothing;
 
 insert into public.products (id, name, sale_price) values
@@ -134,9 +138,9 @@ insert into public.cashier_pay_rates (id, day_type, amount, effective_from, crea
 on conflict do nothing;
 
 -- Una cita futura (no se cobra en este escenario).
-insert into public.appointments (id, customer_id, barber_id, scheduled_at, created_by) values
+insert into public.appointments (id, customer_id, barber_id, scheduled_at, ends_at, created_by) values
   ('43000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000003',
-   '20000000-0000-4000-8000-000000000003', '2026-12-12 11:00-06', '10000000-0000-4000-8000-000000000006')
+   '20000000-0000-4000-8000-000000000003', '2026-12-12 11:00-06', '2026-12-12 11:40-06', '10000000-0000-4000-8000-000000000006')
 on conflict do nothing;
 
 insert into public.appointment_services (id, appointment_id, service_id, quoted_price) values
@@ -378,4 +382,82 @@ insert into public.inventory_movements (id, product_id, movement_type, quantity,
    '91000000-0000-4000-8000-000000000003', null, null, '10000000-0000-4000-8000-000000000006', '2026-11-30 12:00-06'),
   ('9c000000-0000-4000-8000-000000000003', '40000000-0000-4000-8000-000000000001', 'purchase',    5,
    null, '9b000000-0000-4000-8000-000000000001', null, '10000000-0000-4000-8000-000000000007', '2026-11-30 16:00-06')
+on conflict do nothing;
+
+-- -----------------------------------------------------------------------------
+-- 9. Agenda (Sprint 8). Citas ficticias; horas de America/Mazatlan (-07).
+--
+--   Sábado 2026-12-12 (pasado)
+--     A02 Uno     17:00  empezó tarde (17:20) y terminó a las 18:00
+--     A03 Tres    12:05  walk-in sin cliente, terminado antes (12:35)
+--     A04 Cuatro  19:30  empezó a las 20:10: fuera de horario por hora real
+--   Lunes 2026-12-14
+--     A05 Dueño   09:00   A06 Uno 10:00   A07 Uno 10:40 (seguidas)
+--     A08 Dos     10:00  cancelada con motivo; A09 ocupa ese mismo lugar
+--     A10 Tres    20:30  fuera de horario   A11 Cuatro 13:15, dos servicios
+--   Domingo 2026-12-20
+--     A12 Dueño   11:00
+--
+-- "on conflict do nothing" también cubre la restricción de traslape: si en el
+-- proyecto ya hay otra cita en ese lugar, la ficticia simplemente no se carga (y
+-- por eso sus servicios se insertan solo si la cita existe).
+-- -----------------------------------------------------------------------------
+insert into public.appointments (
+  id, customer_id, barber_id, scheduled_at, ends_at, status, is_walk_in, started_at, finished_at, notes, created_by
+) values
+  ('43000000-0000-4000-8000-000000000002', '50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002',
+   '2026-12-12 17:00-07', '2026-12-12 17:40-07', 'completed', false, '2026-12-12 17:20-07', '2026-12-12 18:00-07',
+   'Empezó tarde (prueba)', '10000000-0000-4000-8000-000000000007'),
+  ('43000000-0000-4000-8000-000000000003', null, '20000000-0000-4000-8000-000000000004',
+   '2026-12-12 12:05-07', '2026-12-12 12:35-07', 'completed', true, '2026-12-12 12:05-07', '2026-12-12 12:35-07',
+   null, '10000000-0000-4000-8000-000000000006'),
+  ('43000000-0000-4000-8000-000000000004', '50000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000005',
+   '2026-12-12 19:30-07', '2026-12-12 20:10-07', 'completed', false, '2026-12-12 20:10-07', '2026-12-12 20:50-07',
+   'Fuera de horario por hora real (prueba)', '10000000-0000-4000-8000-000000000007'),
+  ('43000000-0000-4000-8000-000000000005', '50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+   '2026-12-14 09:00-07', '2026-12-14 09:40-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000006'),
+  ('43000000-0000-4000-8000-000000000006', '50000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
+   '2026-12-14 10:00-07', '2026-12-14 10:40-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000002'),
+  ('43000000-0000-4000-8000-000000000007', '50000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000002',
+   '2026-12-14 10:40-07', '2026-12-14 11:20-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000006'),
+  ('43000000-0000-4000-8000-000000000009', '50000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000003',
+   '2026-12-14 10:00-07', '2026-12-14 10:40-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000006'),
+  ('43000000-0000-4000-8000-000000000010', '50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000004',
+   '2026-12-14 20:30-07', '2026-12-14 21:10-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000007'),
+  ('43000000-0000-4000-8000-000000000011', '50000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000005',
+   '2026-12-14 13:15-07', '2026-12-14 14:35-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000006'),
+  ('43000000-0000-4000-8000-000000000012', '50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+   '2026-12-20 11:00-07', '2026-12-20 11:40-07', 'scheduled', false, null, null, null, '10000000-0000-4000-8000-000000000008')
+on conflict do nothing;
+
+insert into public.appointments (
+  id, customer_id, barber_id, scheduled_at, ends_at, status, cancelled_at, cancelled_by, cancellation_reason, created_by
+) values
+  ('43000000-0000-4000-8000-000000000008', '50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000003',
+   '2026-12-14 10:00-07', '2026-12-14 10:40-07', 'cancelled', '2026-12-12 18:30-07',
+   '10000000-0000-4000-8000-000000000007', 'El cliente avisó que no podrá venir (prueba)',
+   '10000000-0000-4000-8000-000000000006')
+on conflict do nothing;
+
+insert into public.appointment_services (id, appointment_id, service_id, quoted_price)
+select v.id::uuid, a.id, s.id, s.price
+from (values
+  ('43100000-0000-4000-8000-000000000002', '43000000-0000-4000-8000-000000000002', 'large'),
+  ('43100000-0000-4000-8000-000000000003', '43000000-0000-4000-8000-000000000003', 'medium'),
+  ('43100000-0000-4000-8000-000000000004', '43000000-0000-4000-8000-000000000004', 'large'),
+  ('43100000-0000-4000-8000-000000000005', '43000000-0000-4000-8000-000000000005', 'large'),
+  ('43100000-0000-4000-8000-000000000006', '43000000-0000-4000-8000-000000000006', 'medium'),
+  ('43100000-0000-4000-8000-000000000007', '43000000-0000-4000-8000-000000000007', 'large'),
+  ('43100000-0000-4000-8000-000000000008', '43000000-0000-4000-8000-000000000008', 'large'),
+  ('43100000-0000-4000-8000-000000000009', '43000000-0000-4000-8000-000000000009', 'medium'),
+  ('43100000-0000-4000-8000-000000000010', '43000000-0000-4000-8000-000000000010', 'large'),
+  ('43100000-0000-4000-8000-000000000011', '43000000-0000-4000-8000-000000000011', 'large'),
+  ('43100000-0000-4000-8000-000000000012', '43000000-0000-4000-8000-000000000011', 'medium'),
+  ('43100000-0000-4000-8000-000000000013', '43000000-0000-4000-8000-000000000012', 'medium')
+) as v(id, appointment_id, level)
+join public.appointments a on a.id = v.appointment_id::uuid
+join public.services s on s.id = case v.level
+  when 'large' then '30000000-0000-4000-8000-000000000001'::uuid
+  else '30000000-0000-4000-8000-000000000002'::uuid
+end
 on conflict do nothing;

@@ -1,0 +1,480 @@
+import type { Metadata } from "next";
+import Form from "next/form";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { AgendaGrid } from "@/components/agenda/AgendaGrid";
+import { AppointmentActions } from "@/components/agenda/AppointmentActions";
+import {
+  AppointmentForm,
+  type AppointmentServiceOption,
+} from "@/components/agenda/AppointmentForm";
+import { CopyWhatsAppButton } from "@/components/agenda/CopyWhatsAppButton";
+import { FormField } from "@/components/forms/FormField";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { ErrorMessage } from "@/components/ui/ErrorMessage";
+import { findConflicts } from "@/lib/utils/agenda-conflicts";
+import {
+  addDays,
+  currentInstant,
+  formatDateTime,
+  formatLongDate,
+  formatTime,
+  isLocalDate,
+  localToInstant,
+  toLocalDate,
+  toLocalTime,
+} from "@/lib/utils/agenda-time";
+import { formatPesos, formatPhone } from "@/lib/utils/format";
+import { buildAppointmentMessage } from "@/lib/utils/whatsapp";
+import { APPOINTMENT_STATUS_LABELS } from "@/lib/validations";
+import { getCurrentUser } from "@/services/auth";
+import { listBarbers } from "@/services/barberos";
+import { listAppointments, listCancellerNames } from "@/services/citas";
+import { getUserAccess, type UserAccess } from "@/services/permissions";
+import { listServices, type Service } from "@/services/servicios";
+import type { Appointment, Barber } from "@/types/agenda";
+import {
+  changeStatusAction,
+  createAppointmentAction,
+  createWalkInAction,
+  searchCustomersAction,
+  updateAppointmentAction,
+} from "./actions";
+import styles from "./page.module.css";
+
+export const metadata: Metadata = {
+  title: "Agenda · Chacho Barber Cloud",
+};
+
+function agendaHref(date: string, appointmentId?: string): string {
+  return `/agenda?fecha=${date}${appointmentId ? `&cita=${appointmentId}` : ""}`;
+}
+
+function toServiceOption({ id, name, price, durationMinutes }: Service): AppointmentServiceOption {
+  return { id, name, price, durationMinutes };
+}
+
+/**
+ * Agenda del día, una columna por barbero. El barbero ve solo la suya; el
+ * cajero en turno y el administrador, todas. Lo que se oculta aquí también lo
+ * rechaza la base (0013 y 0015).
+ */
+export default async function AgendaPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login");
+  }
+
+  const { fecha, cita } = await searchParams;
+  const now = currentInstant();
+  const today = toLocalDate(now);
+  const date = typeof fecha === "string" && isLocalDate(fecha) ? fecha : today;
+  const access = await getUserAccess(user.id);
+
+  const header = (
+    <PageHeader
+      title="Agenda"
+      description={formatLongDate(localToInstant(date, "12:00").toISOString())}
+      actions={
+        <Link href="/inicio" className={styles.link}>
+          Volver al inicio
+        </Link>
+      }
+    />
+  );
+
+  if (!access.ok || !access.value.canViewAgenda) {
+    return (
+      <main className={styles.main}>
+        {header}
+        <Card>
+          {access.ok ? (
+            <p className={styles.text}>
+              No tienes acceso a la agenda. Lo tienen los barberos, el cajero con turno abierto y el
+              administrador.
+            </p>
+          ) : (
+            <ErrorMessage message={access.error.userMessage} />
+          )}
+        </Card>
+      </main>
+    );
+  }
+
+  const [barbers, services, appointments] = await Promise.all([
+    listBarbers(),
+    listServices(),
+    listAppointments(date),
+  ]);
+
+  if (!barbers.ok || !services.ok || !appointments.ok) {
+    const failed = [barbers, services, appointments].find((result) => !result.ok);
+    return (
+      <main className={styles.main}>
+        {header}
+        <Card>
+          <ErrorMessage message={failed && !failed.ok ? failed.error.userMessage : null} />
+        </Card>
+      </main>
+    );
+  }
+
+  const { canModifyAppointments, barberId } = access.value;
+  const active = appointments.value.filter((a) => a.status !== "cancelled");
+  const cancelled = appointments.value.filter((a) => a.status === "cancelled");
+  const conflicts = findConflicts(active, now);
+
+  // Solo quien administra la agenda ve el nombre de quien canceló. El barbero ve
+  // cuándo, y si fue él. Si la consulta falla, la agenda se muestra igual.
+  const cancellers = canModifyAppointments
+    ? await listCancellerNames(cancelled.map((a) => a.id))
+    : null;
+  const cancelledByLabel = (appointment: Appointment): string => {
+    if (cancellers) {
+      return (cancellers.ok && cancellers.value.get(appointment.id)) || "No disponible";
+    }
+    return appointment.cancelledBy === user.id ? "Tú" : "Otra persona";
+  };
+  const selected = appointments.value.find((a) => a.id === cita) ?? null;
+
+  // Un barbero inactivo solo aparece si tiene citas ese día.
+  const columns = barbers.value.filter((barber) =>
+    canModifyAppointments
+      ? barber.isActive || active.some((a) => a.barberId === barber.id)
+      : barber.id === barberId,
+  );
+  const bookable = columns.filter((barber) => barber.isActive);
+  const barberOptions = bookable.map((b) => ({ value: b.id, label: b.displayName }));
+  const serviceOptions = services.value.filter((s) => s.isActive).map(toServiceOption);
+  const emptyValues = {
+    // Con una sola columna (la del barbero) no hay nada que elegir.
+    barberId: bookable.length === 1 ? (bookable[0]?.id ?? "") : "",
+    customer: null,
+    serviceIds: [],
+    date,
+    time: "",
+    notes: "",
+  };
+
+  return (
+    <main className={styles.main}>
+      {header}
+
+      <Card>
+        <nav className={styles.toolbar} aria-label="Cambiar de día">
+          <Link href={agendaHref(addDays(date, -1))} className={styles.link}>
+            ← Día anterior
+          </Link>
+          <Link href={agendaHref(today)} className={styles.link}>
+            Hoy
+          </Link>
+          <Link href={agendaHref(addDays(date, 1))} className={styles.link}>
+            Día siguiente →
+          </Link>
+          <Form action="/agenda" className={styles.dateForm}>
+            <FormField
+              key={date}
+              id="fecha"
+              name="fecha"
+              type="date"
+              label="Ir a la fecha"
+              defaultValue={date}
+            />
+            <Button type="submit" variant="secondary">
+              Ver
+            </Button>
+          </Form>
+        </nav>
+
+        {conflicts.size > 0 ? (
+          <ErrorMessage
+            message="Hay citas en conflicto: una empezó tarde o se alargó y se encima con otra. Las reservas no se mueven solas; ajústalas si hace falta."
+            className={styles.notice}
+          />
+        ) : null}
+
+        <AgendaGrid
+          date={date}
+          barbers={columns}
+          appointments={active}
+          conflicts={conflicts}
+          selectedId={selected?.id ?? null}
+          getHref={(appointment) => agendaHref(date, appointment.id)}
+        />
+        <p className={styles.hint}>
+          La zona sombreada está fuera del horario normal. También se puede agendar y atender ahí.
+        </p>
+      </Card>
+
+      {selected ? (
+        <AppointmentDetail
+          date={date}
+          appointment={selected}
+          conflicts={conflicts.get(selected.id) ?? []}
+          barbers={barbers.value}
+          services={services.value}
+          access={access.value}
+          userId={user.id}
+          cancelledByLabel={cancelledByLabel}
+        />
+      ) : cita ? (
+        <Card>
+          <p className={styles.text}>Esa cita no está en este día o no tienes acceso a ella.</p>
+        </Card>
+      ) : null}
+
+      <Card>
+        <h2 className={styles.title}>Nueva cita</h2>
+        <AppointmentForm
+          // Se vacía al cambiar de día o después de guardar.
+          key={`nueva-${date}-${selected?.id ?? ""}`}
+          action={createAppointmentAction}
+          searchCustomersAction={searchCustomersAction}
+          barbers={barberOptions}
+          services={serviceOptions}
+          initialValues={emptyValues}
+          requireCustomer
+          showTime
+          submitLabel="Agendar cita"
+          pendingLabel="Agendando…"
+        />
+      </Card>
+
+      {canModifyAppointments ? (
+        <Card>
+          <h2 className={styles.title}>Cliente sin cita (walk-in)</h2>
+          <p className={styles.hint}>
+            Se registra en este momento, con la hora real, y ocupa el lugar del barbero.
+          </p>
+          <AppointmentForm
+            key={`walk-in-${date}-${selected?.id ?? ""}`}
+            action={createWalkInAction}
+            searchCustomersAction={searchCustomersAction}
+            barbers={barberOptions}
+            services={serviceOptions}
+            initialValues={emptyValues}
+            requireCustomer={false}
+            showTime={false}
+            submitLabel="Registrar e iniciar"
+            pendingLabel="Registrando…"
+          />
+        </Card>
+      ) : null}
+
+      <Card>
+        <h2 className={styles.title}>Canceladas del día</h2>
+        <CancelledTable
+          date={date}
+          appointments={cancelled}
+          barbers={barbers.value}
+          cancelledByLabel={cancelledByLabel}
+        />
+      </Card>
+    </main>
+  );
+}
+
+function barberName(barbers: ReadonlyArray<Barber>, id: string): string {
+  return barbers.find((barber) => barber.id === id)?.displayName ?? "Barbero";
+}
+
+function CancelledTable({
+  date,
+  appointments,
+  barbers,
+  cancelledByLabel,
+}: {
+  date: string;
+  appointments: ReadonlyArray<Appointment>;
+  barbers: ReadonlyArray<Barber>;
+  cancelledByLabel: (appointment: Appointment) => string;
+}) {
+  const columns: DataTableColumn<Appointment>[] = [
+    {
+      key: "time",
+      header: "Hora",
+      render: (a) => (
+        <Link href={agendaHref(date, a.id)} scroll={false} className={styles.link}>
+          {formatTime(a.scheduledAt)}
+        </Link>
+      ),
+    },
+    { key: "barber", header: "Barbero", render: (a) => barberName(barbers, a.barberId) },
+    { key: "customer", header: "Cliente", render: (a) => a.customerName ?? "Sin cliente" },
+    {
+      key: "cancelledAt",
+      header: "Se canceló",
+      render: (a) => (a.cancelledAt ? formatDateTime(a.cancelledAt) : "—"),
+    },
+    { key: "cancelledBy", header: "Canceló", render: cancelledByLabel },
+    { key: "reason", header: "Motivo", render: (a) => a.cancellationReason ?? "—" },
+  ];
+  return (
+    <DataTable
+      caption="Citas canceladas del día"
+      columns={columns}
+      rows={appointments}
+      getRowKey={(a) => a.id}
+      emptyMessage="No hay citas canceladas este día."
+    />
+  );
+}
+
+function AppointmentDetail({
+  date,
+  appointment,
+  conflicts,
+  barbers,
+  services,
+  access,
+  userId,
+  cancelledByLabel,
+}: {
+  date: string;
+  appointment: Appointment;
+  conflicts: ReadonlyArray<Appointment>;
+  barbers: ReadonlyArray<Barber>;
+  services: ReadonlyArray<Service>;
+  access: UserAccess;
+  userId: string;
+  cancelledByLabel: (appointment: Appointment) => string;
+}) {
+  const { status } = appointment;
+  const canModify = access.canModifyAppointments;
+  const isOpen = status === "scheduled" || status === "in_progress";
+  // El barbero solo cancela las citas que él creó para sí mismo (P3).
+  const isOwn = appointment.barberId === access.barberId && appointment.createdBy === userId;
+  const canCancel = canModify ? isOpen : status === "scheduled" && isOwn;
+  const canEdit = canModify && (isOpen || status === "completed");
+  const total = appointment.services.reduce((sum, s) => sum + s.quotedPrice, 0);
+  const serviceIds = appointment.services.map((s) => s.serviceId);
+
+  const details: Array<[string, string]> = [
+    ["Estado", APPOINTMENT_STATUS_LABELS[status] + (appointment.isWalkIn ? " · Sin cita" : "")],
+    ["Barbero", barberName(barbers, appointment.barberId)],
+    [
+      "Cliente",
+      appointment.customerName
+        ? `${appointment.customerName}${appointment.customerPhone ? ` · ${formatPhone(appointment.customerPhone)}` : ""}`
+        : "Sin cliente",
+    ],
+    ["Reservado", `${formatTime(appointment.scheduledAt)} – ${formatTime(appointment.endsAt)}`],
+    [
+      "Hora real",
+      appointment.startedAt
+        ? `${formatTime(appointment.startedAt)} – ${appointment.finishedAt ? formatTime(appointment.finishedAt) : "en curso"}`
+        : "Aún no empieza",
+    ],
+    ["Fuera de horario", appointment.isOutsideHours ? "Sí" : "No"],
+    ["Servicios", appointment.services.map((s) => s.name).join(" + ") || "—"],
+    ["Costo", formatPesos(total)],
+    ["Notas", appointment.notes ?? "—"],
+  ];
+  if (status === "cancelled") {
+    details.push(
+      ["Se canceló", appointment.cancelledAt ? formatDateTime(appointment.cancelledAt) : "—"],
+      ["Canceló", cancelledByLabel(appointment)],
+      ["Motivo", appointment.cancellationReason ?? "—"],
+    );
+  }
+
+  return (
+    <Card>
+      <div className={styles.detailHeader}>
+        <h2 className={styles.title}>Detalle de la cita</h2>
+        <Link href={agendaHref(date)} scroll={false} className={styles.link}>
+          Cerrar
+        </Link>
+      </div>
+
+      {conflicts.length > 0 ? (
+        <ErrorMessage
+          message={`Conflicto con: ${conflicts
+            .map((c) => `${formatTime(c.scheduledAt)} ${c.customerName ?? "sin cliente"}`)
+            .join(", ")}.`}
+          className={styles.notice}
+        />
+      ) : null}
+
+      <dl className={styles.details}>
+        {details.map(([label, value]) => (
+          <div key={label}>
+            <dt className={styles.term}>{label}</dt>
+            <dd className={styles.definition}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className={styles.sections}>
+        <AppointmentActions
+          key={`${appointment.id}-${status}`}
+          appointmentId={appointment.id}
+          action={changeStatusAction}
+          canStart={canModify && status === "scheduled"}
+          canFinish={canModify && status === "in_progress"}
+          canCancel={canCancel}
+        />
+
+        {status === "scheduled" ? (
+          <CopyWhatsAppButton
+            message={buildAppointmentMessage({
+              customerName: appointment.customerName,
+              barberName: barberName(barbers, appointment.barberId),
+              scheduledAt: appointment.scheduledAt,
+              services: appointment.services,
+            })}
+          />
+        ) : null}
+
+        {canEdit ? (
+          <details>
+            <summary className={styles.summary}>Modificar o reasignar</summary>
+            <div className={styles.editForm}>
+              <AppointmentForm
+                // Se recarga con los datos guardados después de cada cambio.
+                key={`${appointment.id}-${appointment.updatedAt}`}
+                action={updateAppointmentAction}
+                searchCustomersAction={searchCustomersAction}
+                appointmentId={appointment.id}
+                day={date}
+                barbers={barbers
+                  .filter((b) => b.isActive || b.id === appointment.barberId)
+                  .map((b) => ({ value: b.id, label: b.displayName }))}
+                // Un servicio desactivado se conserva si la cita ya lo tenía.
+                services={services
+                  .filter((s) => s.isActive || serviceIds.includes(s.id))
+                  .map(toServiceOption)}
+                initialValues={{
+                  barberId: appointment.barberId,
+                  customer:
+                    appointment.customerId && appointment.customerName
+                      ? {
+                          id: appointment.customerId,
+                          fullName: appointment.customerName,
+                          phone: appointment.customerPhone ?? "",
+                        }
+                      : null,
+                  serviceIds,
+                  date,
+                  time: toLocalTime(new Date(appointment.scheduledAt)),
+                  notes: appointment.notes ?? "",
+                }}
+                requireCustomer={!appointment.isWalkIn}
+                showTime={status === "scheduled"}
+                submitLabel="Guardar cambios"
+                pendingLabel="Guardando…"
+              />
+            </div>
+          </details>
+        ) : null}
+      </div>
+    </Card>
+  );
+}

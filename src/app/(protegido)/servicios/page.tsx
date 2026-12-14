@@ -20,6 +20,7 @@ const COLUMNS: ReadonlyArray<DataTableColumn<Service>> = [
   { key: "name", header: "Servicio", render: (s) => s.name },
   { key: "level", header: "Nivel", render: (s) => SERVICE_LEVEL_LABELS[s.level] },
   { key: "price", header: "Precio", render: (s) => formatPesos(s.price) },
+  { key: "duration", header: "Duración", render: (s) => `${s.durationMinutes} min` },
   { key: "status", header: "Estado", render: (s) => (s.isActive ? "Activo" : "Inactivo") },
 ];
 

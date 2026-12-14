@@ -1,6 +1,6 @@
 # Diccionario de datos
 
-Diseño del Sprint 3, actualizado en el Sprint 4 (2026-12-10) con las respuestas del dueño. Las tablas se crean con las migraciones del Sprint 4. Lo marcado con ⚠️ depende de una respuesta en [pendientes.md](pendientes.md) (el número entre corchetes, p. ej. **[P7]**, es la pregunta).
+Diseño del Sprint 3, actualizado en el Sprint 4 (2026-12-10) con las respuestas del dueño y en el Sprint 8 (agenda, migración `0015`). Las tablas se crean con las migraciones del Sprint 4. Lo marcado con ⚠️ depende de una respuesta en [pendientes.md](pendientes.md) (el número entre corchetes, p. ej. **[P7]**, es la pregunta).
 
 ## Convenciones comunes
 
@@ -96,14 +96,15 @@ Toda persona activa debe tener al menos un rol; se valida en la operación de al
 
 Catálogo de servicios. Por ahora: Corte grande ($170, nivel Grande) y Corte mediano ($100, nivel Mediano), cargados por la migración 0014 con ids fijos. Sin servicios de spa. ⚠️ **[P16]**
 
-| Columna      | Tipo          | Nulo | PK  | FK  | Restricción                                          | Descripción                                                                         |
-| ------------ | ------------- | ---- | --- | --- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `id`         | uuid          | No   | ✓   |     |                                                      | Identificador.                                                                      |
-| `name`       | text          | No   |     |     | UNIQUE                                               | Nombre del servicio.                                                                |
-| `level`      | text          | No   |     |     | `CHECK (level IN ('large','medium'))`                | Nivel del corte: Grande o Mediano (migración 0014).                                 |
-| `price`      | numeric(12,2) | No   |     |     | `CHECK (price > 0)` y `CHECK (price = trunc(price))` | Precio vigente en pesos enteros, por tipo de corte (igual para todos los barberos). |
-| `is_active`  | boolean       | No   |     |     | DEFAULT `true`                                       | Servicio disponible.                                                                |
-| `updated_at` | timestamptz   | No   |     |     |                                                      | Última modificación.                                                                |
+| Columna            | Tipo          | Nulo | PK  | FK  | Restricción                                          | Descripción                                                                                                  |
+| ------------------ | ------------- | ---- | --- | --- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`               | uuid          | No   | ✓   |     |                                                      | Identificador.                                                                                               |
+| `name`             | text          | No   |     |     | UNIQUE                                               | Nombre del servicio.                                                                                         |
+| `level`            | text          | No   |     |     | `CHECK (level IN ('large','medium'))`                | Nivel del corte: Grande o Mediano (migración 0014).                                                          |
+| `price`            | numeric(12,2) | No   |     |     | `CHECK (price > 0)` y `CHECK (price = trunc(price))` | Precio vigente en pesos enteros, por tipo de corte (igual para todos los barberos).                          |
+| `duration_minutes` | integer       | No   |     |     | `CHECK (duration_minutes > 0)`                       | Duración en minutos (migración 0015). 40 en los dos cortes. Con ella se calcula el fin reservado de la cita. |
+| `is_active`        | boolean       | No   |     |     | DEFAULT `true`                                       | Servicio disponible.                                                                                         |
+| `updated_at`       | timestamptz   | No   |     |     |                                                      | Última modificación.                                                                                         |
 
 ---
 
@@ -111,24 +112,46 @@ Catálogo de servicios. Por ahora: Corte grande ($170, nivel Grande) y Corte med
 
 ### `appointments`
 
-Cita registrada por el equipo a partir de un mensaje de WhatsApp. El texto de confirmación se genera con los datos de la cita; no se guarda.
+Cita registrada por el equipo a partir de un mensaje de WhatsApp, o **walk-in** (cliente sin cita) registrado al momento. El texto de confirmación se genera con los datos de la cita; no se guarda. Columnas y reglas de agenda: migración `0015`.
 
-| Columna               | Tipo        | Nulo | PK  | FK             | Restricción                                                                      | Descripción                                                     |
-| --------------------- | ----------- | ---- | --- | -------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `id`                  | uuid        | No   | ✓   |                |                                                                                  | Identificador.                                                  |
-| `customer_id`         | uuid        | No   |     | `customers.id` |                                                                                  | Cliente (su teléfono es necesario para confirmar por WhatsApp). |
-| `barber_id`           | uuid        | No   |     | `barbers.id`   |                                                                                  | Barbero asignado.                                               |
-| `scheduled_at`        | timestamptz | No   |     |                |                                                                                  | Fecha y hora de la cita. ⚠️ **[P15]** (duración y empalmes)     |
-| `status`              | text        | No   |     |                | `CHECK (status IN ('scheduled','completed','cancelled'))`; DEFAULT `'scheduled'` | Estado. ⚠️ **[P17]** (estado "no se presentó")                  |
-| `notes`               | text        | Sí   |     |                |                                                                                  | Notas.                                                          |
-| `created_by`          | uuid        | No   |     | `profiles.id`  |                                                                                  | Quién registró la cita.                                         |
-| `updated_by`          | uuid        | Sí   |     | `profiles.id`  |                                                                                  | Último en modificarla.                                          |
-| `updated_at`          | timestamptz | No   |     |                |                                                                                  | Última modificación.                                            |
-| `cancelled_at`        | timestamptz | Sí   |     |                | Obligatorio si `status = 'cancelled'`                                            | Cuándo se canceló (cancelación lógica). ⚠️ **[P3]**             |
-| `cancelled_by`        | uuid        | Sí   |     | `profiles.id`  | Obligatorio si `status = 'cancelled'`                                            | Quién la canceló. ⚠️ **[P3]**                                   |
-| `cancellation_reason` | text        | Sí   |     |                |                                                                                  | Motivo opcional.                                                |
+Cada cita tiene dos horarios:
 
-Restricción de tabla: `CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL))`.
+- **Reservado** (`scheduled_at` a `ends_at`): lo que ocupa el lugar del barbero y se valida contra traslapes.
+- **Real** (`started_at` a `finished_at`): lo pone la base al iniciar y al terminar. Empezar tarde no mueve ninguna reserva.
+
+| Columna               | Tipo        | Nulo | PK  | FK             | Restricción                                                                                           | Descripción                                                                                                                                                                                    |
+| --------------------- | ----------- | ---- | --- | -------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                  | uuid        | No   | ✓   |                |                                                                                                       | Identificador.                                                                                                                                                                                 |
+| `customer_id`         | uuid        | Sí   |     | `customers.id` | Obligatorio si `is_walk_in` es falso                                                                  | Cliente ya registrado (su teléfono es necesario para confirmar por WhatsApp). Opcional solo en walk-ins. ⚠️ **[P8]**                                                                           |
+| `barber_id`           | uuid        | No   |     | `barbers.id`   |                                                                                                       | Barbero asignado.                                                                                                                                                                              |
+| `scheduled_at`        | timestamptz | No   |     |                |                                                                                                       | Inicio **reservado**. En un walk-in es la hora en que se registró.                                                                                                                             |
+| `ends_at`             | timestamptz | No   |     |                | `CHECK (ends_at > scheduled_at)`                                                                      | Fin **reservado**: inicio + duración de los servicios. Si la cita termina antes, se recorta a la hora real y libera al barbero; nunca se alarga sola.                                          |
+| `is_walk_in`          | boolean     | No   |     |                | DEFAULT `false`                                                                                       | Cliente sin cita. Nace en curso y con la hora de la base.                                                                                                                                      |
+| `started_at`          | timestamptz | Sí   |     |                | Según el estado                                                                                       | Hora **real** de inicio. La pone la base.                                                                                                                                                      |
+| `finished_at`         | timestamptz | Sí   |     |                | Según el estado; `>= started_at`                                                                      | Hora **real** de fin. La pone la base.                                                                                                                                                         |
+| `is_outside_hours`    | boolean     | No   |     |                | Columna generada                                                                                      | Inicio (real o, si no ha empezado, reservado) fuera de lunes a sábado 08:00–20:00 o domingo 10:00–15:00, hora de `America/Mazatlan`. Solo informa. ⚠️ **[P34]** (no es la regla de comisiones) |
+| `status`              | text        | No   |     |                | `CHECK (status IN ('scheduled','in_progress','completed','paid','cancelled'))`; DEFAULT `'scheduled'` | Programada, en curso, terminada, cobrada o cancelada. ⚠️ **[P17]** (estado "no se presentó")                                                                                                   |
+| `notes`               | text        | Sí   |     |                |                                                                                                       | Notas.                                                                                                                                                                                         |
+| `created_by`          | uuid        | No   |     | `profiles.id`  |                                                                                                       | Quién registró la cita.                                                                                                                                                                        |
+| `updated_by`          | uuid        | Sí   |     | `profiles.id`  |                                                                                                       | Último en modificarla.                                                                                                                                                                         |
+| `updated_at`          | timestamptz | No   |     |                |                                                                                                       | Última modificación.                                                                                                                                                                           |
+| `cancelled_at`        | timestamptz | Sí   |     |                | Obligatorio si `status = 'cancelled'`                                                                 | Cuándo se canceló (cancelación lógica). Lo pone la base con `now()`; la API no lo acepta (migración `0015`). ⚠️ **[P3]**                                                                       |
+| `cancelled_by`        | uuid        | Sí   |     | `profiles.id`  | Obligatorio si `status = 'cancelled'`                                                                 | Quién la canceló. Lo pone la base con la sesión; la API no lo acepta. El nombre solo lo ven cajero en turno y administrador, con `list_appointment_cancellers`. ⚠️ **[P3]**                    |
+| `cancellation_reason` | text        | Sí   |     |                | Obligatorio y no vacío si `status = 'cancelled'`                                                      | Motivo de la cancelación. ⚠️ **[P3]**                                                                                                                                                          |
+
+Restricciones de tabla:
+
+- `CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL))`.
+- `appointments_no_overlap`: `EXCLUDE USING gist (barber_id WITH =, tstzrange(scheduled_at, ends_at, '[)') WITH &&) WHERE (status <> 'cancelled')`. Un barbero no puede tener dos reservas traslapadas (error `23P01`). Las citas seguidas sí se permiten. Usa la extensión `btree_gist` (0001).
+- `appointments_real_times_chk`: programada, sin hora real; en curso, solo inicio; terminada y cobrada, inicio y fin.
+
+Cambios de estado permitidos (trigger `apply_appointment_status`):
+
+| De            | A                          | Qué guarda la base                                    |
+| ------------- | -------------------------- | ----------------------------------------------------- |
+| `scheduled`   | `in_progress`, `cancelled` | `started_at`; o quién, cuándo y motivo de cancelación |
+| `in_progress` | `completed`, `cancelled`   | `finished_at`; o quién, cuándo y motivo               |
+| `completed`   | `paid`                     | Lo hará el cobro del ticket (T3); no se marca a mano  |
 
 ### `appointment_services`
 
@@ -138,6 +161,16 @@ Restricción de tabla: `CHECK ((status = 'cancelled') = (cancelled_at IS NOT NUL
 | `appointment_id` | uuid          | No   |     | `appointments.id` |                                         | Cita.                                                                                  |
 | `service_id`     | uuid          | No   |     | `services.id`     | UNIQUE (`appointment_id`, `service_id`) | Servicio agendado.                                                                     |
 | `quoted_price`   | numeric(12,2) | No   |     |                   | `CHECK (quoted_price >= 0)`             | Costo informado al cliente al agendar (copia histórica; va en el mensaje de WhatsApp). |
+
+### Funciones de la agenda (RPC)
+
+Las dos primeras guardan la cita y sus servicios en una sola transacción y son `SECURITY INVOKER`: no dan permisos nuevos. La tercera es `SECURITY DEFINER` y valida el rol por dentro (ver [seguridad.md](../seguridad.md)).
+
+| Función                       | Qué hace                                                                                                                                                                                            |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_appointment`          | Crea una cita o un walk-in. Calcula `ends_at` con la duración de los servicios y copia su precio en `quoted_price`. Devuelve el id.                                                                 |
+| `update_appointment`          | Cambia o reasigna barbero, cliente, hora, servicios y notas, y recalcula `ends_at`. Los servicios que se conservan mantienen su `quoted_price`. La hora reservada solo cambia si sigue `scheduled`. |
+| `list_appointment_cancellers` | Devuelve el nombre de quien canceló cada cita (`appointment_id`, `cancelled_by_name`). Solo cajero en turno y administrador. La fecha y hora están en `cancelled_at`.                               |
 
 ---
 

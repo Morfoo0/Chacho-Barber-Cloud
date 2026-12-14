@@ -1,0 +1,195 @@
+"use client";
+
+import { startTransition, useActionState, useId, useState, type FormEvent } from "react";
+import {
+  CustomerPicker,
+  type CustomerOption,
+  type CustomerSearchResult,
+} from "@/components/agenda/CustomerPicker";
+import { FormField } from "@/components/forms/FormField";
+import { SelectField, type SelectOption } from "@/components/forms/SelectField";
+import { Button } from "@/components/ui/Button";
+import { ErrorMessage } from "@/components/ui/ErrorMessage";
+import { formatPesos } from "@/lib/utils/format";
+import { APPOINTMENT_NOTES_MAX_LENGTH, type AppointmentFieldErrors } from "@/lib/validations";
+import styles from "./AppointmentForm.module.css";
+
+export interface AppointmentServiceOption {
+  id: string;
+  name: string;
+  price: number;
+  durationMinutes: number;
+}
+
+export interface AppointmentFormValues {
+  barberId: string;
+  customer: CustomerOption | null;
+  serviceIds: string[];
+  /** "AAAA-MM-DD" y "HH:MM", en la hora de la barbería. */
+  date: string;
+  time: string;
+  notes: string;
+}
+
+export interface AppointmentFormState {
+  /** Mensaje general (traslape, permiso, red), seguro para el usuario. */
+  error: string | null;
+  fieldErrors: AppointmentFieldErrors;
+}
+
+export interface AppointmentFormProps {
+  /** Server Action que valida y guarda; si sale bien, redirige a la cita. */
+  action: (state: AppointmentFormState, formData: FormData) => Promise<AppointmentFormState>;
+  searchCustomersAction: (query: string) => Promise<CustomerSearchResult>;
+  /** Para editar: id de la cita (se envía como campo oculto "id"). */
+  appointmentId?: string;
+  /** Día que se está viendo: a dónde volver si el formulario no incluye la fecha. */
+  day?: string;
+  barbers: ReadonlyArray<SelectOption>;
+  services: ReadonlyArray<AppointmentServiceOption>;
+  initialValues: AppointmentFormValues;
+  /** Falso solo en walk-ins. */
+  requireCustomer: boolean;
+  /** Falso en un walk-in (hora de la base) o si la cita ya empezó. */
+  showTime: boolean;
+  submitLabel: string;
+  pendingLabel: string;
+}
+
+const INITIAL_STATE: AppointmentFormState = { error: null, fieldErrors: {} };
+
+/**
+ * Crear una cita, registrar un walk-in o editar. La validación real ocurre en
+ * el servidor; los permisos y los traslapes, en la base.
+ */
+export function AppointmentForm({
+  action,
+  searchCustomersAction,
+  appointmentId,
+  day,
+  barbers,
+  services,
+  initialValues,
+  requireCustomer,
+  showTime,
+  submitLabel,
+  pendingLabel,
+}: AppointmentFormProps) {
+  const [state, formAction, pending] = useActionState(action, INITIAL_STATE);
+  const [values, setValues] = useState(initialValues);
+  const baseId = useId();
+
+  function update(changes: Partial<AppointmentFormValues>) {
+    setValues((current) => ({ ...current, ...changes }));
+  }
+
+  // Con onSubmit (en vez de action) React no reinicia el formulario al terminar:
+  // si hay un traslape, lo capturado se conserva.
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    startTransition(() => formAction(formData));
+  }
+
+  const selected = services.filter((service) => values.serviceIds.includes(service.id));
+  const minutes = selected.reduce((sum, service) => sum + service.durationMinutes, 0);
+  const servicesErrorId = `${baseId}-services-error`;
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className={styles.form}>
+      {appointmentId ? <input type="hidden" name="id" value={appointmentId} /> : null}
+      {day ? <input type="hidden" name="day" value={day} /> : null}
+      <ErrorMessage message={state.error} />
+      <div className={styles.fields}>
+        <SelectField
+          id={`${baseId}-barber`}
+          name="barberId"
+          label="Barbero"
+          required
+          placeholder="Elige un barbero"
+          options={barbers}
+          value={values.barberId}
+          onChange={(event) => update({ barberId: event.target.value })}
+          error={state.fieldErrors.barberId}
+        />
+        {showTime ? (
+          <>
+            <FormField
+              id={`${baseId}-date`}
+              name="date"
+              type="date"
+              label="Fecha"
+              required
+              value={values.date}
+              onChange={(event) => update({ date: event.target.value })}
+              error={state.fieldErrors.date}
+            />
+            <FormField
+              id={`${baseId}-time`}
+              name="time"
+              type="time"
+              label="Hora de inicio"
+              required
+              value={values.time}
+              onChange={(event) => update({ time: event.target.value })}
+              error={state.fieldErrors.time}
+            />
+          </>
+        ) : null}
+      </div>
+      <CustomerPicker
+        id={`${baseId}-customer`}
+        value={values.customer}
+        onChange={(customer) => update({ customer })}
+        searchAction={searchCustomersAction}
+        required={requireCustomer}
+        error={state.fieldErrors.customerId}
+      />
+      <fieldset
+        className={styles.services}
+        aria-describedby={state.fieldErrors.serviceIds ? servicesErrorId : undefined}
+      >
+        <legend className={styles.legend}>Servicios</legend>
+        {services.map((service) => (
+          <label key={service.id} className={styles.service}>
+            <input
+              type="checkbox"
+              name="serviceIds"
+              value={service.id}
+              checked={values.serviceIds.includes(service.id)}
+              onChange={(event) =>
+                update({
+                  serviceIds: event.target.checked
+                    ? [...values.serviceIds, service.id]
+                    : values.serviceIds.filter((id) => id !== service.id),
+                })
+              }
+            />
+            {service.name} · {formatPesos(service.price)} · {service.durationMinutes} min
+          </label>
+        ))}
+        {minutes > 0 ? <p className={styles.hint}>Duración total: {minutes} minutos.</p> : null}
+        {state.fieldErrors.serviceIds ? (
+          <p id={servicesErrorId} className={styles.error}>
+            {state.fieldErrors.serviceIds}
+          </p>
+        ) : null}
+      </fieldset>
+      <FormField
+        id={`${baseId}-notes`}
+        name="notes"
+        label="Notas"
+        autoComplete="off"
+        maxLength={APPOINTMENT_NOTES_MAX_LENGTH}
+        value={values.notes}
+        onChange={(event) => update({ notes: event.target.value })}
+        error={state.fieldErrors.notes}
+      />
+      <div>
+        <Button type="submit" disabled={pending}>
+          {pending ? pendingLabel : submitLabel}
+        </Button>
+      </div>
+    </form>
+  );
+}

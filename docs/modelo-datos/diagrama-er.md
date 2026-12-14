@@ -53,6 +53,7 @@ erDiagram
         uuid id PK
         text name UK
         numeric price
+        int duration_minutes
         bool is_active
     }
 
@@ -61,8 +62,13 @@ erDiagram
         uuid id PK
         uuid customer_id FK
         uuid barber_id FK
-        timestamptz scheduled_at
-        text status "scheduled, completed, cancelled"
+        timestamptz scheduled_at "inicio reservado"
+        timestamptz ends_at "fin reservado"
+        timestamptz started_at "inicio real"
+        timestamptz finished_at "fin real"
+        bool is_walk_in
+        bool is_outside_hours "calculada"
+        text status "scheduled, in_progress, completed, paid, cancelled"
         timestamptz cancelled_at
         uuid cancelled_by FK
     }
@@ -262,7 +268,7 @@ erDiagram
     profiles ||--o{ sale_discounts : "autoriza"
     profiles |o--o{ audit_logs : "realiza"
 
-    customers ||--o{ appointments : "agenda"
+    customers |o--o{ appointments : "agenda"
     barbers ||--o{ appointments : "atiende"
     appointments ||--|{ appointment_services : "incluye"
     services ||--o{ appointment_services : "se agenda como"
