@@ -8,7 +8,7 @@ import { signInWithEmail } from "@/services/auth";
 /**
  * Server Action del formulario de inicio de sesión.
  * Valida en el servidor (aunque el navegador ya lo haya hecho) y, si las
- * credenciales son correctas, redirige a /inicio.
+ * credenciales son correctas, redirige a /agenda.
  */
 export async function signIn(
   _prevState: LoginFormState,
@@ -35,5 +35,5 @@ export async function signIn(
   }
 
   // redirect() lanza una excepción controlada: va fuera de cualquier try/catch.
-  redirect("/inicio");
+  redirect("/agenda");
 }

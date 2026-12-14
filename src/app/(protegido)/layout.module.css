@@ -1,0 +1,16 @@
+.shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.content {
+  flex: 1;
+  /* Deja que la agenda se desplace hacia los lados dentro de su recuadro. */
+  min-width: 0;
+}
+
+@media (max-width: 48rem) {
+  .shell {
+    flex-direction: column;
+  }
+}

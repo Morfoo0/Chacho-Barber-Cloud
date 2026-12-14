@@ -45,11 +45,6 @@ export default async function ClientesPage({
     <PageHeader
       title="Clientes"
       description="Busca por nombre o por teléfono y registra clientes nuevos."
-      actions={
-        <Link href="/inicio" className={styles.link}>
-          Volver al inicio
-        </Link>
-      }
     />
   );
 

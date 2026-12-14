@@ -94,6 +94,26 @@ export function customerDenialReason(
   return null;
 }
 
+export interface AppModule {
+  href: string;
+  label: string;
+}
+
+const MODULES: ReadonlyArray<AppModule & { allowed: (access: UserAccess) => boolean }> = [
+  { href: "/agenda", label: "Agenda", allowed: (a) => a.canViewAgenda },
+  { href: "/clientes", label: "Clientes", allowed: (a) => a.canViewCustomers },
+  { href: "/servicios", label: "Servicios", allowed: (a) => a.canViewServices },
+  { href: "/catalogo", label: "Catálogo", allowed: (a) => a.canManageCatalog },
+];
+
+/** Módulos que la persona puede abrir, en el orden del menú. Solo experiencia. */
+export function listAllowedModules(access: UserAccess): AppModule[] {
+  return MODULES.filter((module) => module.allowed(access)).map(({ href, label }) => ({
+    href,
+    label,
+  }));
+}
+
 export type UserAccessResult = { ok: true; value: UserAccess } | { ok: false; error: AppError };
 
 const ROLE_CODES = Object.keys(ROLE_LABELS) as RoleCode[];

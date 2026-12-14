@@ -13,7 +13,7 @@ export default function NotFound() {
       <Card className={styles.card}>
         <h1 className={styles.title}>Página no encontrada</h1>
         <p className={styles.text}>La página que buscas no existe o fue movida.</p>
-        <Link href="/">Volver al inicio</Link>
+        <Link href="/">Ir a la página principal</Link>
       </Card>
     </main>
   );

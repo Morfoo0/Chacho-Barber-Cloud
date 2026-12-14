@@ -13,6 +13,8 @@
 
 .searchField {
   flex: 1 1 14rem;
+  /* Permite encogerse en el panel angosto de la agenda. */
+  min-width: 0;
 }
 
 .hint {

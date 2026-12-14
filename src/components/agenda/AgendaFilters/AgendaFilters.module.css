@@ -1,0 +1,65 @@
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--space-2);
+}
+
+.filter {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--tone);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter:hover {
+  background: var(--color-secondary-hover);
+}
+
+.filter[aria-pressed="true"] {
+  border-color: var(--tone);
+  background: var(--tone-bg);
+  box-shadow: 0 0 0 1px var(--tone);
+}
+
+.label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.count {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+}
+
+.scheduled {
+  --tone: var(--color-primary);
+  --tone-bg: var(--color-primary-bg);
+}
+
+.in_progress {
+  --tone: var(--color-warning);
+  --tone-bg: var(--color-warning-bg);
+}
+
+.completed {
+  --tone: var(--color-success);
+  --tone-bg: var(--color-success-bg);
+}
+
+.walk_in {
+  --tone: var(--color-walk-in);
+  --tone-bg: var(--color-walk-in-bg);
+}
+
+.cancelled {
+  --tone: var(--color-text-muted);
+  --tone-bg: var(--color-bg);
+}
