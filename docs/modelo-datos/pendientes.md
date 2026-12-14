@@ -65,6 +65,16 @@ Las preguntas que el dueño ya contestó están en [Resueltos](#resueltos) al fi
 
 ## Resueltos
 
+### Clientes sin turno
+
+Decisión del **2026-12-13**, aplicada en la migración `0016`:
+
+- El **cajero** busca y registra clientes **con o sin turno** abierto. Sin poder buscarlos no podría evitar teléfonos duplicados.
+- **Editar** un cliente sigue exigiendo **turno abierto** al cajero. El administrador edita sin turno.
+- El barbero no cambia: busca y registra, no edita. Los permisos del **encargado** siguen abiertos en **P30**.
+
+### Preguntas respondidas
+
 Respuestas del dueño recibidas el **2026-12-10** (Sprint 4) y reglas de la agenda confirmadas el **2026-12-13** (Sprint 8, marcadas con su fecha). Se conserva la pregunta original para que se vea qué se decidió.
 
 | #                  | Pregunta original (resumen)                                                       | Respuesta del dueño (2026-12-10)                                                                                                                                                                                  | Cambio en el modelo                                                                                                                                          |

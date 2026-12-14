@@ -4,8 +4,8 @@
 --
 -- Contiene las mismas pruebas que supabase/tests/database/01_rls_sin_sesion.test.sql
 -- (260), 02_negocio.test.sql (21), 03_permisos.test.sql (128),
--- 04_clientes_servicios.test.sql (47) y 05_agenda.test.sql (136): 592 en total.
--- Requiere las migraciones 0001 a 0015 aplicadas.
+-- 04_clientes_servicios.test.sql (52) y 05_agenda.test.sql (136): 597 en total.
+-- Requiere las migraciones 0001 a 0016 aplicadas.
 --
 -- Por qué todo va dentro de un solo bloque DO:
 --   El SQL Editor puede ejecutar cada sentencia en su propia transacción. Así,
@@ -17,7 +17,7 @@
 --   temporales.
 --
 -- Cómo leer el resultado:
---   * Si las 592 pruebas pasan, la última fila dice "OK: ...".
+--   * Si las 597 pruebas pasan, la última fila dice "OK: ...".
 --   * Si alguna falla, el bloque termina con un error que lista las pruebas
 --     fallidas, y no se llega a la fila "OK".
 -- =============================================================================
@@ -50,7 +50,7 @@ begin
   -- Sub-bloque: todo lo que pase aquí se deshace al final (ver EXCEPTION).
   begin
     set local search_path = public, extensions;
-    perform plan(592);
+    perform plan(597);
 
     -- =========================================================================
     -- 01 · RLS: sin sesión (anon) no se puede leer ni escribir ninguna tabla;
@@ -891,8 +891,8 @@ begin
     end loop;
 
     -- =========================================================================
-    -- 04 · Clientes y servicios (47 pruebas). Datos propios: ids d…, mayo 2027.
-    --      A (6) restricciones y catálogo real, B (5) sin sesión, C (36) por
+    -- 04 · Clientes y servicios (52 pruebas). Datos propios: ids d…, mayo 2027.
+    --      A (6) restricciones y catálogo real, B (5) sin sesión, C (41) por
     --      rol, cada una en su propia subtransacción que siempre se deshace.
     -- =========================================================================
     update cash_shifts set status = 'closed', closed_at = now() where status = 'open';
@@ -981,7 +981,7 @@ begin
                      'anon no puede leer servicios');
     reset role;
 
-    -- C. Con sesión, por rol (36)
+    -- C. Con sesión, por rol (41)
     for prueba in
       select c.descripcion, c.sentencia, c.esperado, c.preparar, c.verificar,
         case c.usuario
@@ -1010,9 +1010,10 @@ begin
         (4, 'admin', 'Alta válida: administrador (sin rol de barbero) registra un cliente',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Admin', '5550199414', 'd1000000-0000-4000-8000-000000000006')$q$,
          'ok', null, null),
-        (5, 'cajera2', 'Cajero SIN turno registra un cliente: rechazado',
+        (5, 'cajera2', 'Cajero SIN turno registra un cliente a su nombre: permitido (0016)',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Turno', '5550199415', 'd1000000-0000-4000-8000-000000000004')$q$,
-         '42501', null, null),
+         'ok', null,
+         $q$select created_by = 'd1000000-0000-4000-8000-000000000004' from customers where phone = '5550199415'$q$),
         (6, 'sinrol', 'Usuario sin rol registra un cliente: rechazado',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Rol', '5550199416', 'd1000000-0000-4000-8000-000000000005')$q$,
          '42501', null, null),
@@ -1082,9 +1083,9 @@ begin
         (23, 'admin', 'Administrador consulta clientes: permitido',
          $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
          'ok', null, null),
-        (24, 'cajera2', 'Cajero SIN turno consulta clientes: no ve ninguno',
-         $q$select * from customers$q$,
-         '0 filas', null, null),
+        (24, 'cajera2', 'Cajero SIN turno consulta clientes: permitido (0016)',
+         $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, null),
         (25, 'sinrol', 'Usuario sin rol consulta clientes: no ve ninguno',
          $q$select * from customers$q$,
          '0 filas', null, null),
@@ -1123,7 +1124,26 @@ begin
          '42501', null, null),
         (36, 'admin', 'Administrador borra un servicio: rechazado',
          $q$delete from services where id = '30000000-0000-4000-8000-000000000002'$q$,
-         '42501', null, null)
+         '42501', null, null),
+        -- ---------------------------------------------------------------------------
+        -- Cajero sin turno: alta y búsqueda (0016). Registrar, consultar y editar ya
+        -- están arriba (5, 24 y 17).
+        -- ---------------------------------------------------------------------------
+        (37, 'cajera2', 'Cajero SIN turno registra un teléfono duplicado: rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Otro Cliente', '5550199401', 'd1000000-0000-4000-8000-000000000004')$q$,
+         '23505', null, null),
+        (38, 'cajera2', 'Cajero SIN turno busca por teléfono: encuentra al cliente',
+         $q$select * from customers where phone like '5550199401%'$q$,
+         'ok', null, null),
+        (39, 'cajera2', 'Cajero SIN turno registra a nombre de otra persona: rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Ajeno', '5550199418', 'd1000000-0000-4000-8000-000000000003')$q$,
+         '42501', null, null),
+        (40, 'cajera2', 'Cajero SIN turno borra un cliente: rechazado',
+         $q$delete from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         '42501', null, null),
+        (41, 'cajera2', 'Cajero con el perfil inactivo registra un cliente: rechazado',
+         $q$insert into customers (full_name, phone, created_by) values ('Cliente Inactivo', '5550199419', 'd1000000-0000-4000-8000-000000000004')$q$,
+         '42501', $q$update profiles set is_active = false where id = 'd1000000-0000-4000-8000-000000000004'$q$, null)
       ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
       order by c.n
     loop
@@ -1785,8 +1805,8 @@ begin
   into v_total, v_fallas
   from unnest(v_res) as r;
 
-  if v_fallas is not null or v_total <> 592 then
-    raise exception E'Pruebas: % ejecutadas de 592, % fallidas.\n%',
+  if v_fallas is not null or v_total <> 597 then
+    raise exception E'Pruebas: % ejecutadas de 597, % fallidas.\n%',
       v_total, coalesce(cardinality(v_fallas), 0), array_to_string(v_fallas, E'\n');
   end if;
 end;
@@ -1794,5 +1814,5 @@ $pruebas$;
 
 rollback;
 
--- Solo se llega aquí si las 592 pruebas pasaron.
-select 'OK: 592 pruebas pasaron (01 RLS: 260, 02 negocio: 21, 03 permisos: 128, 04 clientes y servicios: 47, 05 agenda: 136); no se guardó ningún dato.' as resultado;
+-- Solo se llega aquí si las 597 pruebas pasaron.
+select 'OK: 597 pruebas pasaron (01 RLS: 260, 02 negocio: 21, 03 permisos: 128, 04 clientes y servicios: 52, 05 agenda: 136); no se guardó ningún dato.' as resultado;

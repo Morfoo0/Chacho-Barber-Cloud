@@ -8,7 +8,7 @@ import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import { formatPesos } from "@/lib/utils/format";
 import { SERVICE_LEVEL_LABELS } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
-import { getUserAccess } from "@/services/permissions";
+import { getUserAccess, INACTIVE_USER_MESSAGE } from "@/services/permissions";
 import { listServices, type Service } from "@/services/servicios";
 import styles from "./page.module.css";
 
@@ -49,8 +49,9 @@ export default async function ServiciosPage() {
           <ErrorMessage message={access.error.userMessage} />
         ) : !access.value.canViewServices ? (
           <p className={styles.text}>
-            No tienes acceso al catálogo. Lo tienen los barberos, el cajero con turno abierto y el
-            administrador.
+            {access.value.isActive
+              ? "No tienes acceso al catálogo. Lo tienen los barberos, el cajero con turno abierto y el administrador."
+              : INACTIVE_USER_MESSAGE}
           </p>
         ) : (
           <ServicesTable />
