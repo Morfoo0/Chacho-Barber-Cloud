@@ -6,8 +6,8 @@ import { toAppError, type AppError } from "@/lib/utils/errors";
  * Permisos del usuario de la sesión, para decidir qué mostrar en la interfaz.
  *
  * IMPORTANTE: esto es solo una capa de experiencia (ocultar botones). La
- * barrera real está en la base de datos (RLS, privilegios y triggers de la
- * migraciones 0013 y 0014): aunque alguien llame a la API directamente, las mismas
+ * barrera real está en la base de datos (RLS, privilegios y triggers de las
+ * migraciones 0013 a 0015): aunque alguien llame a la API directamente, las mismas
  * reglas se cumplen. Ver docs/seguridad.md.
  *
  * Las consultas usan el cliente con la clave publicable y la sesión del
@@ -28,12 +28,16 @@ export interface UserAccess {
   roles: RoleCode[];
   /** Rol barber y ficha de barbero activa (como lo exige la base). */
   isBarber: boolean;
+  /** `barbers.id` de su ficha activa; nulo si no es barbero. */
+  barberId: string | null;
   /** Rol cashier y un turno abierto a su nombre. */
   isCashierOnShift: boolean;
   /** Rol admin (hoy, el dueño). */
   isAdmin: boolean;
+  /** Ver la agenda: el barbero, la suya; cajero en turno y administrador, todas (0015). */
+  canViewAgenda: boolean;
   canCreateAppointments: boolean;
-  /** Solo el cajero en turno modifica citas. */
+  /** Modificar, reasignar, iniciar, terminar y registrar walk-ins: cajero en turno o administrador (0015). */
   canModifyAppointments: boolean;
   /** El barbero cancela (eliminación lógica, P3) las citas que creó para sí mismo. */
   canCancelOwnAppointments: boolean;
@@ -90,7 +94,10 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
       .map((row) => codeById.get(row.role_id))
       .filter(isRoleCode);
 
-    const isBarber = userRoles.includes("barber") && rowsOf(barber.data).length > 0;
+    const ownBarberId = rowsOf(barber.data)[0]?.id;
+    const barberId =
+      userRoles.includes("barber") && typeof ownBarberId === "string" ? ownBarberId : null;
+    const isBarber = barberId !== null;
     const isCashier = userRoles.includes("cashier");
     const isCashierOnShift = isCashier && rowsOf(openShift.data).length > 0;
     const isAdmin = userRoles.includes("admin");
@@ -101,10 +108,12 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
       value: {
         roles: userRoles,
         isBarber,
+        barberId,
         isCashierOnShift,
         isAdmin,
-        canCreateAppointments: isBarber || isCashierOnShift,
-        canModifyAppointments: isCashierOnShift,
+        canViewAgenda: isStaff,
+        canCreateAppointments: isStaff,
+        canModifyAppointments: isCashierOnShift || isAdmin,
         canCancelOwnAppointments: isBarber,
         canOperateCash: isCashierOnShift,
         canOpenShift: isCashier && !isCashierOnShift,

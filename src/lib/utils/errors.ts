@@ -67,11 +67,13 @@ export function isAppError(value: unknown): value is AppError {
 const POSTGRES_CODE_MAP: Readonly<Record<string, AppErrorCode>> = {
   "23505": "CONFLICT", // unique_violation
   "23503": "CONFLICT", // foreign_key_violation
+  "23P01": "CONFLICT", // exclusion_violation (citas traslapadas)
   "23502": "VALIDATION", // not_null_violation
   "23514": "VALIDATION", // check_violation
   "22P02": "VALIDATION", // invalid_text_representation
   "22003": "VALIDATION", // numeric_value_out_of_range
   "42501": "FORBIDDEN", // insufficient_privilege (incluye RLS)
+  P0002: "NOT_FOUND", // no_data_found
   PGRST116: "NOT_FOUND", // .single() sin resultados
   PGRST301: "UNAUTHORIZED", // JWT inválido o expirado
   PGRST302: "UNAUTHORIZED", // falta autenticación

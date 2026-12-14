@@ -1,0 +1,151 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import type { AppointmentActionState } from "@/components/agenda/AppointmentActions";
+import type { AppointmentFormState } from "@/components/agenda/AppointmentForm";
+import type { CustomerSearchResult } from "@/components/agenda/CustomerPicker";
+import { currentInstant, isLocalDate, toLocalDate } from "@/lib/utils/agenda-time";
+import { DEFAULT_USER_MESSAGES, type Result } from "@/lib/utils/errors";
+import {
+  CUSTOMER_SEARCH_MAX_LENGTH,
+  isUuid,
+  parseCustomerSearch,
+  validateAppointmentInput,
+  validateCancellationReason,
+  type AppointmentInput,
+  type AppointmentRules,
+} from "@/lib/validations";
+import { getCurrentUser } from "@/services/auth";
+import {
+  changeAppointmentStatus,
+  createAppointment,
+  updateAppointment,
+  type AppointmentChange,
+} from "@/services/citas";
+import { searchCustomers } from "@/services/clientes";
+
+/**
+ * Server Actions de /agenda. Validan en el servidor; quién puede crear,
+ * modificar o cancelar, y si hay traslape, lo decide la base (0013 y 0015).
+ */
+
+function readText(formData: FormData, name: string): string {
+  const value = formData.get(name);
+  return typeof value === "string" ? value : "";
+}
+
+/** Valida, guarda y, si sale bien, abre la cita en el día que le corresponde. */
+async function saveAppointment(
+  formData: FormData,
+  rules: AppointmentRules,
+  save: (input: AppointmentInput) => Promise<Result<string>>,
+): Promise<AppointmentFormState> {
+  if (!(await getCurrentUser())) {
+    return { error: DEFAULT_USER_MESSAGES.UNAUTHORIZED, fieldErrors: {} };
+  }
+
+  const date = readText(formData, "date");
+  const checked = validateAppointmentInput(
+    {
+      barberId: readText(formData, "barberId"),
+      customerId: readText(formData, "customerId"),
+      serviceIds: formData.getAll("serviceIds").filter((v): v is string => typeof v === "string"),
+      date,
+      time: readText(formData, "time"),
+      notes: readText(formData, "notes"),
+    },
+    rules,
+  );
+  if (!checked.ok) return { error: null, fieldErrors: checked.fieldErrors };
+
+  const result = await save(checked.value);
+  if (!result.ok) return { error: result.error.userMessage, fieldErrors: {} };
+
+  revalidatePath("/agenda");
+  // Sin hora capturada: walk-in (hoy) o cita ya iniciada (su día va en "day").
+  const day = readText(formData, "day");
+  const target = rules.requireTime ? date : isLocalDate(day) ? day : toLocalDate(currentInstant());
+  redirect(`/agenda?fecha=${target}&cita=${result.value}`);
+}
+
+export async function createAppointmentAction(
+  _prevState: AppointmentFormState,
+  formData: FormData,
+): Promise<AppointmentFormState> {
+  return saveAppointment(formData, { requireCustomer: true, requireTime: true }, (input) =>
+    createAppointment(input, { isWalkIn: false }),
+  );
+}
+
+export async function createWalkInAction(
+  _prevState: AppointmentFormState,
+  formData: FormData,
+): Promise<AppointmentFormState> {
+  return saveAppointment(formData, { requireCustomer: false, requireTime: false }, (input) =>
+    createAppointment(input, { isWalkIn: true }),
+  );
+}
+
+export async function updateAppointmentAction(
+  _prevState: AppointmentFormState,
+  formData: FormData,
+): Promise<AppointmentFormState> {
+  const id = readText(formData, "id");
+  if (!isUuid(id)) return { error: DEFAULT_USER_MESSAGES.VALIDATION, fieldErrors: {} };
+
+  // El formulario solo incluye la hora si la cita sigue programada. Que una cita
+  // normal tenga cliente lo exige la base; en un walk-in es opcional.
+  return saveAppointment(
+    formData,
+    { requireCustomer: false, requireTime: formData.has("time") },
+    (input) => updateAppointment(id, input),
+  );
+}
+
+export async function changeStatusAction(
+  _prevState: AppointmentActionState,
+  formData: FormData,
+): Promise<AppointmentActionState> {
+  const id = readText(formData, "id");
+  const status = readText(formData, "status");
+  const reason = readText(formData, "reason");
+
+  if (!(await getCurrentUser())) return { error: DEFAULT_USER_MESSAGES.UNAUTHORIZED, reason };
+  if (!isUuid(id)) return { error: DEFAULT_USER_MESSAGES.VALIDATION, reason };
+
+  let change: AppointmentChange;
+  if (status === "cancelled") {
+    const checked = validateCancellationReason(reason);
+    if (!checked.ok) return { error: checked.message, reason };
+    change = { status, reason: checked.value };
+  } else if (status === "in_progress" || status === "completed") {
+    change = { status };
+  } else {
+    return { error: DEFAULT_USER_MESSAGES.VALIDATION, reason };
+  }
+
+  const result = await changeAppointmentStatus(id, change);
+  if (!result.ok) return { error: result.error.userMessage, reason };
+
+  revalidatePath("/agenda");
+  return { error: null, reason: "" };
+}
+
+/** Busca clientes ya registrados para elegir uno en la cita. */
+export async function searchCustomersAction(query: string): Promise<CustomerSearchResult> {
+  if (!(await getCurrentUser())) {
+    return { customers: [], error: DEFAULT_USER_MESSAGES.UNAUTHORIZED };
+  }
+  // El argumento llega del navegador: el tipo no está garantizado.
+  const text = typeof query === "string" ? query.slice(0, CUSTOMER_SEARCH_MAX_LENGTH) : "";
+  const search = parseCustomerSearch(text);
+  if (search.kind === "all") return { customers: [], error: null };
+
+  const result = await searchCustomers(search);
+  if (!result.ok) return { customers: [], error: result.error.userMessage };
+  return {
+    customers: result.value.map(({ id, fullName, phone }) => ({ id, fullName, phone })),
+    error: null,
+  };
+}

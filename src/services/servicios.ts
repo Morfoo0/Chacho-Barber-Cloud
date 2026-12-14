@@ -15,6 +15,8 @@ export interface Service {
   level: ServiceLevel;
   /** Pesos enteros. */
   price: number;
+  /** Minutos; con ella la base calcula el fin de la cita (migración 0015). */
+  durationMinutes: number;
   isActive: boolean;
 }
 
@@ -29,12 +31,20 @@ function toService(row: unknown): Service | null {
     typeof r.name !== "string" ||
     !isServiceLevel(r.level) ||
     !price.ok ||
+    typeof r.duration_minutes !== "number" ||
     typeof r.is_active !== "boolean"
   ) {
     console.error(`[servicios] Fila con formato inesperado: ${JSON.stringify(r.id ?? null)}`);
     return null;
   }
-  return { id: r.id, name: r.name, level: r.level, price: price.value, isActive: r.is_active };
+  return {
+    id: r.id,
+    name: r.name,
+    level: r.level,
+    price: price.value,
+    durationMinutes: r.duration_minutes,
+    isActive: r.is_active,
+  };
 }
 
 export async function listServices(): Promise<Result<Service[]>> {
@@ -42,7 +52,7 @@ export async function listServices(): Promise<Result<Service[]>> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("services")
-      .select("id, name, level, price, is_active")
+      .select("id, name, level, price, duration_minutes, is_active")
       .order("is_active", { ascending: false })
       .order("price", { ascending: false })
       .order("name", { ascending: true });

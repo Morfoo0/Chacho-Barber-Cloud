@@ -144,19 +144,19 @@ select "is"(
   'Catálogo real: Corte mediano, $100, nivel Mediano');
 
 select throws_ok(
-  $$insert into services (name, price, level) values ('Servicio negativo (04)', -1, 'large')$$,
+  $$insert into services (name, price, level, duration_minutes) values ('Servicio negativo (04)', -1, 'large', 40)$$,
   '23514', null, 'Precio de servicio negativo: rechazado');
 
 select throws_ok(
-  $$insert into services (name, price, level) values ('Servicio con centavos (04)', 170.50, 'large')$$,
+  $$insert into services (name, price, level, duration_minutes) values ('Servicio con centavos (04)', 170.50, 'large', 40)$$,
   '23514', null, 'Precio de servicio con centavos ($170.50): rechazado');
 
 select throws_ok(
-  $$insert into services (name, price, level) values ('Servicio nivel inválido (04)', 150, 'chico')$$,
+  $$insert into services (name, price, level, duration_minutes) values ('Servicio nivel inválido (04)', 150, 'chico', 40)$$,
   '23514', null, 'Nivel de servicio distinto de Grande/Mediano: rechazado');
 
 select throws_ok(
-  $$insert into services (name, price) values ('Servicio sin nivel (04)', 150)$$,
+  $$insert into services (name, price, duration_minutes) values ('Servicio sin nivel (04)', 150, 40)$$,
   '23502', null, 'Servicio sin nivel: rechazado');
 
 -- =============================================================================
@@ -318,7 +318,7 @@ from (values
    $q$update services set price = 200 where id = '30000000-0000-4000-8000-000000000001'$q$,
    '42501', null, null),
   (35, 'admin', 'Administrador crea un servicio: rechazado',
-   $q$insert into services (name, price, level) values ('Servicio nuevo (04)', 150, 'large')$q$,
+   $q$insert into services (name, price, level, duration_minutes) values ('Servicio nuevo (04)', 150, 'large', 40)$q$,
    '42501', null, null),
   (36, 'admin', 'Administrador borra un servicio: rechazado',
    $q$delete from services where id = '30000000-0000-4000-8000-000000000002'$q$,

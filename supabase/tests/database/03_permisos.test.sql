@@ -64,9 +64,9 @@ insert into barbers (id, profile_id, display_name, commission_rate) values
   ('f2000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'Barbero Uno',       55),
   ('f2000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000003', 'Barbero Dos',       55);
 
-insert into services (id, name, price, level) values
-  ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150, 'large'),
-  ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100, 'medium');
+insert into services (id, name, price, level, duration_minutes) values
+  ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150, 'large', 40),
+  ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100, 'medium', 20);
 
 insert into customers (id, full_name, phone, created_by) values
   ('f4000000-0000-4000-8000-000000000001', 'Cliente Permisos', '5550199301', 'f1000000-0000-4000-8000-000000000004');
@@ -86,11 +86,11 @@ insert into cash_shifts (id, daily_closing_id, cashier_id, shift_type, status, o
 -- Citas:
 --   A1: del barbero 1, creada por él.          A2: del barbero 2, creada por él.
 --   A3: del barbero 1, creada por la cajera 1. A4: del dueño, creada por él.
-insert into appointments (id, customer_id, barber_id, scheduled_at, created_by) values
-  ('f8000000-0000-4000-8000-000000000001', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-10 10:00-06', 'f1000000-0000-4000-8000-000000000002'),
-  ('f8000000-0000-4000-8000-000000000002', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000003', '2027-04-10 11:00-06', 'f1000000-0000-4000-8000-000000000003'),
-  ('f8000000-0000-4000-8000-000000000003', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-10 12:00-06', 'f1000000-0000-4000-8000-000000000004'),
-  ('f8000000-0000-4000-8000-000000000004', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000001', '2027-04-10 13:00-06', 'f1000000-0000-4000-8000-000000000001');
+insert into appointments (id, customer_id, barber_id, scheduled_at, ends_at, created_by) values
+  ('f8000000-0000-4000-8000-000000000001', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-10 10:00-06', '2027-04-10 10:40-06', 'f1000000-0000-4000-8000-000000000002'),
+  ('f8000000-0000-4000-8000-000000000002', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000003', '2027-04-10 11:00-06', '2027-04-10 11:40-06', 'f1000000-0000-4000-8000-000000000003'),
+  ('f8000000-0000-4000-8000-000000000003', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-10 12:00-06', '2027-04-10 12:40-06', 'f1000000-0000-4000-8000-000000000004'),
+  ('f8000000-0000-4000-8000-000000000004', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000001', '2027-04-10 13:00-06', '2027-04-10 13:40-06', 'f1000000-0000-4000-8000-000000000001');
 
 insert into appointment_services (appointment_id, service_id, quoted_price)
 select id, 'f3000000-0000-4000-8000-000000000001', 150
@@ -234,33 +234,32 @@ select * from (values
    $q$select status = 'cancelled' and cancelled_by = 'f1000000-0000-4000-8000-000000000002' and cancelled_at is not null
              and updated_by = 'f1000000-0000-4000-8000-000000000002' and scheduled_at = '2027-04-10 10:00-06'
       from appointments where id = 'f8000000-0000-4000-8000-000000000001'$q$),
-  (13, 'barbero1', 'Control: al cancelar, la base guarda al barbero de la sesión aunque envíe otro nombre y otra fecha',
-   $q$update appointments set status = 'cancelled', cancelled_by = 'f1000000-0000-4000-8000-000000000004', cancelled_at = '2020-01-01' where id = 'f8000000-0000-4000-8000-000000000001'$q$,
-   'ok', null,
-   $q$select cancelled_by = 'f1000000-0000-4000-8000-000000000002' and cancelled_at > '2026-01-01'
-      from appointments where id = 'f8000000-0000-4000-8000-000000000001'$q$),
+  (13, 'barbero1', 'Barbero cancela su cita e intenta poner otro responsable y otra fecha: rechazado (esas columnas no se pueden enviar desde 0015)',
+   $q$update appointments set status = 'cancelled', cancellation_reason = 'El cliente avisó', cancelled_by = 'f1000000-0000-4000-8000-000000000004', cancelled_at = '2020-01-01' where id = 'f8000000-0000-4000-8000-000000000001'$q$,
+   '42501', null, null),
   (14, 'barbero1', 'Control: barbero crea una cita para él, con su servicio: permitido',
-   $q$insert into appointments (id, customer_id, barber_id, scheduled_at, created_by) values ('f8000000-0000-4000-8000-000000000009', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 10:00-06', 'f1000000-0000-4000-8000-000000000002');
+   $q$insert into appointments (id, customer_id, barber_id, scheduled_at, ends_at, created_by) values ('f8000000-0000-4000-8000-000000000009', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 10:00-06', '2027-04-12 11:00-06', 'f1000000-0000-4000-8000-000000000002');
       insert into appointment_services (appointment_id, service_id, quoted_price) values ('f8000000-0000-4000-8000-000000000009', 'f3000000-0000-4000-8000-000000000001', 150), ('f8000000-0000-4000-8000-000000000009', 'f3000000-0000-4000-8000-000000000002', 100)$q$,
    'ok', null,
    $q$select count(*) = 2 from appointment_services where appointment_id = 'f8000000-0000-4000-8000-000000000009'$q$),
   (15, 'barbero1', 'Barbero crea una cita para otro barbero: rechazado',
-   $q$insert into appointments (customer_id, barber_id, scheduled_at, created_by) values ('f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000003', '2027-04-12 11:00-06', 'f1000000-0000-4000-8000-000000000002')$q$,
+   $q$insert into appointments (customer_id, barber_id, scheduled_at, ends_at, created_by) values ('f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000003', '2027-04-12 11:00-06', '2027-04-12 11:40-06', 'f1000000-0000-4000-8000-000000000002')$q$,
    '42501', null, null),
   (16, 'barbero1', 'Barbero crea una cita a nombre de otra persona: rechazado',
-   $q$insert into appointments (customer_id, barber_id, scheduled_at, created_by) values ('f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 11:00-06', 'f1000000-0000-4000-8000-000000000004')$q$,
+   $q$insert into appointments (customer_id, barber_id, scheduled_at, ends_at, created_by) values ('f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 11:00-06', '2027-04-12 11:40-06', 'f1000000-0000-4000-8000-000000000004')$q$,
    '42501', null, null),
-  (17, 'dueno', 'Dueño (admin y barbero) modifica su propia cita: rechazado (ser admin no da permisos nuevos)',
-   $q$update appointments set scheduled_at = scheduled_at + interval '1 hour' where id = 'f8000000-0000-4000-8000-000000000004'$q$,
-   '42501', null, null),
+  (17, 'dueno', 'Dueño (admin y barbero) modifica una cita: permitido desde 0015, queda a su nombre',
+   $q$update appointments set scheduled_at = scheduled_at + interval '1 hour', ends_at = ends_at + interval '1 hour' where id = 'f8000000-0000-4000-8000-000000000004'$q$,
+   'ok', null,
+   $q$select updated_by = 'f1000000-0000-4000-8000-000000000001' and scheduled_at = '2027-04-10 14:00-06' from appointments where id = 'f8000000-0000-4000-8000-000000000004'$q$),
   (18, 'dueno', 'Control: dueño cancela su propia cita como barbero: permitido',
-   $q$update appointments set status = 'cancelled' where id = 'f8000000-0000-4000-8000-000000000004'$q$,
+   $q$update appointments set status = 'cancelled', cancellation_reason = 'No podrá atender' where id = 'f8000000-0000-4000-8000-000000000004'$q$,
    'ok', null, null),
   -- ===========================================================================
   -- B. Citas: cajero (prueba obligatoria 5) y otros usuarios
   -- ===========================================================================
   (19, 'cajera1', '5. Cajero en turno modifica una cita (hora y barbero): permitido',
-   $q$update appointments set scheduled_at = scheduled_at + interval '1 hour', barber_id = 'f2000000-0000-4000-8000-000000000002' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
+   $q$update appointments set scheduled_at = scheduled_at + interval '3 hours', ends_at = ends_at + interval '3 hours', barber_id = 'f2000000-0000-4000-8000-000000000002' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
    'ok', null,
    $q$select barber_id = 'f2000000-0000-4000-8000-000000000002' and updated_by = 'f1000000-0000-4000-8000-000000000004'
       from appointments where id = 'f8000000-0000-4000-8000-000000000002'$q$),
@@ -268,7 +267,7 @@ select * from (values
    $q$update appointment_services set service_id = 'f3000000-0000-4000-8000-000000000002', quoted_price = 100 where appointment_id = 'f8000000-0000-4000-8000-000000000002'$q$,
    'ok', null, null),
   (21, 'cajera1', '5c. Cajero en turno cancela una cita: permitido, queda a su nombre',
-   $q$update appointments set status = 'cancelled' where id = 'f8000000-0000-4000-8000-000000000003'$q$,
+   $q$update appointments set status = 'cancelled', cancellation_reason = 'El cliente llamó' where id = 'f8000000-0000-4000-8000-000000000003'$q$,
    'ok', null,
    $q$select cancelled_by = 'f1000000-0000-4000-8000-000000000004' from appointments where id = 'f8000000-0000-4000-8000-000000000003'$q$),
   (22, 'cajera1', '5d. Cajero en turno cambia quién creó una cita: rechazado',
@@ -281,7 +280,7 @@ select * from (values
    $q$select * from appointments$q$,
    '0 filas', null, null),
   (25, 'sinrol', 'Usuario sin rol crea una cita: rechazado',
-   $q$insert into appointments (customer_id, barber_id, scheduled_at, created_by) values ('f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 11:00-06', 'f1000000-0000-4000-8000-000000000006')$q$,
+   $q$insert into appointments (customer_id, barber_id, scheduled_at, ends_at, created_by) values ('f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 11:00-06', '2027-04-12 11:40-06', 'f1000000-0000-4000-8000-000000000006')$q$,
    '42501', null, null),
   -- ===========================================================================
   -- C. Caja (prueba obligatoria 6)
@@ -415,7 +414,10 @@ select
          case o.n when 1 then e.leer when 2 then '42501' when 3 then e.modificar else e.borrar end),
   case o.n
     when 1 then format('select * from public.%I', e.tabla)
-    when 2 then format('insert into public.%1$I select * from jsonb_populate_record(null::public.%1$I, current_setting(''cbc.fila'')::jsonb)', e.tabla)
+    when 2 then format('insert into public.%1$I (%2$s) select %2$s from jsonb_populate_record(null::public.%1$I, current_setting(''cbc.fila'')::jsonb)', e.tabla,
+      -- Todas las columnas menos las generadas, que no admiten valores.
+      (select string_agg(quote_ident(a.attname), ', ' order by a.attnum) from pg_attribute a
+       where a.attrelid = format('public.%I', e.tabla)::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''))
     when 3 then format('update public.%1$I set %2$I = %2$I', e.tabla, e.columna)
     else format('delete from public.%I', e.tabla)
   end,

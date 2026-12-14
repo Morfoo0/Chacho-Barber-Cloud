@@ -2,8 +2,8 @@
 -- Prueba: con la clave publicable y sin sesión (rol anon) no se puede leer ni
 -- escribir ninguna tabla ni llamar funciones de public. Con sesión (rol
 -- authenticated) solo existen los privilegios que conceden las migraciones
--- 0013 y 0014, tabla por tabla (lo que cada rol puede hacer lo prueban las políticas en
--- 03_permisos.test.sql).
+-- 0013, 0014 y 0015, tabla por tabla (lo que cada rol puede hacer lo prueban las
+-- políticas en 03_permisos.test.sql y 05_agenda.test.sql).
 --
 -- Ejecutar con:  supabase test db
 -- En el SQL Editor se usa supabase/scripts/sql_editor_pruebas.sql, que
@@ -19,7 +19,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select set_config('cbc.en_transaccion', 'si', true);
-select plan(259);
+select plan(260);
 
 -- @cuerpo-inicio 01_rls_sin_sesion
 -- Las 29 tablas del modelo (orden alfabético).
@@ -62,12 +62,14 @@ from unnest(string_to_array(current_setting('cbc.tablas'), ',')) as t;
 -- 3. Sin sesión (clave publicable): todo rechazado con "permission denied"
 --    (4 × 29 + 2 = 118 pruebas). Las escrituras llevan WHERE false: el permiso
 --    se revisa igual, pero aunque el rol no cambiara no tocarían ninguna fila.
+--    Se inserta solo id: appointments tiene una columna generada (0015) que no
+--    admite valores.
 set local role anon;
 
 select throws_ok(format('select * from public.%I', t), '42501', null,
                  format('anon no puede leer %s', t))
 from unnest(string_to_array(current_setting('cbc.tablas'), ',')) as t;
-select throws_ok(format('insert into public.%1$I select * from public.%1$I where false', t), '42501', null,
+select throws_ok(format('insert into public.%1$I (id) select id from public.%1$I where false', t), '42501', null,
                  format('anon no puede insertar en %s', t))
 from unnest(string_to_array(current_setting('cbc.tablas'), ',')) as t;
 select throws_ok(format('update public.%I set id = id where false', t), '42501', null,
@@ -83,12 +85,12 @@ select throws_ok($$select public.has_role(gen_random_uuid(), 'admin')$$, '42501'
 
 reset role;
 
--- 4. Con sesión (authenticated), 111 pruebas.
---    Matriz de privilegios esperada (migraciones 0013 y 0014). 'update(...)' = UPDATE
+-- 4. Con sesión (authenticated), 112 pruebas.
+--    Matriz de privilegios esperada (migraciones 0013 a 0015). 'update(...)' = UPDATE
 --    solo de esas columnas. Vacío = ningún privilegio.
 select set_config('cbc.privilegios', $${
   "appointment_services":    "select,insert,update,delete",
-  "appointments":            "select,insert,update",
+  "appointments":            "select,insert,update(barber_id cancellation_reason customer_id ends_at notes scheduled_at status)",
   "audit_logs":              "",
   "barber_deductions":       "",
   "barber_pending_balances": "",
@@ -138,7 +140,7 @@ select is(
   format('authenticated tiene exactamente estos privilegios en %s: %s', e.tabla, coalesce(nullif(e.privilegios, ''), 'ninguno')))
 from (select * from jsonb_each_text(current_setting('cbc.privilegios')::jsonb) order by 1) as e(tabla, privilegios);
 
--- 4b. Toda operación SIN privilegio se rechaza al intentarla (80 pruebas): las
+-- 4b. Toda operación SIN privilegio se rechaza al intentarla (81 pruebas): las
 --     mismas pruebas que antes de 0013 (permission denied, 42501), ahora solo
 --     para las operaciones que siguen cerradas. En tablas con UPDATE por
 --     columna se prueba modificar el id, que no está concedido. Las operaciones
@@ -151,7 +153,7 @@ from (
   select
     case o.op
       when 'select' then format('select * from public.%I', e.tabla)
-      when 'insert' then format('insert into public.%1$I select * from public.%1$I where false', e.tabla)
+      when 'insert' then format('insert into public.%1$I (id) select id from public.%1$I where false', e.tabla)
       when 'update' then format('update public.%I set id = id where false', e.tabla)
       else format('delete from public.%I where false', e.tabla)
     end as sentencia,

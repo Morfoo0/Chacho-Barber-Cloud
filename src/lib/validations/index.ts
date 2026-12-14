@@ -1,5 +1,21 @@
 export { validatePositiveAmount, type AmountOptions } from "./amount";
 export {
+  APPOINTMENT_NOTES_MAX_LENGTH,
+  APPOINTMENT_STATUS_LABELS,
+  APPOINTMENT_STATUSES,
+  CANCELLATION_REASON_MAX_LENGTH,
+  isAppointmentStatus,
+  isUuid,
+  validateAppointmentInput,
+  validateCancellationReason,
+  type AppointmentField,
+  type AppointmentFieldErrors,
+  type AppointmentInput,
+  type AppointmentInputResult,
+  type AppointmentRules,
+  type AppointmentStatus,
+} from "./appointment";
+export {
   CUSTOMER_NAME_MAX_LENGTH,
   CUSTOMER_NOTES_MAX_LENGTH,
   CUSTOMER_SEARCH_MAX_LENGTH,
