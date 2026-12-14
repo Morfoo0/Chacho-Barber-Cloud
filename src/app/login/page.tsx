@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default async function LoginPage() {
   // Si ya hay sesión, no tiene caso mostrar el formulario.
   if (await getCurrentUser()) {
-    redirect("/inicio");
+    redirect("/agenda");
   }
 
   return (

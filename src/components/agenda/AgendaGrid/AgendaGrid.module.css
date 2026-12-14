@@ -1,4 +1,6 @@
 .wrapper {
+  /* Encierra los z-index de la cuadrícula: el panel flotante va encima. */
+  isolation: isolate;
   overflow: auto;
   max-height: 80vh;
   border: 1px solid var(--color-border);
@@ -10,7 +12,7 @@
   --slot: 1.75rem;
 
   display: grid;
-  grid-template-columns: 4rem repeat(var(--columns), minmax(11rem, 1fr));
+  grid-template-columns: 4rem repeat(var(--columns), minmax(110px, 1fr));
   background: var(--color-surface);
 }
 
@@ -18,13 +20,18 @@
 .barber {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
   margin: 0;
   padding: var(--space-2);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
   font-size: var(--font-size-md);
   text-align: center;
+}
+
+.corner {
+  left: 0;
+  z-index: 4;
 }
 
 .barber {
@@ -55,6 +62,14 @@
 .column {
   position: relative;
   height: calc(var(--slots) * var(--slot));
+}
+
+/* Queda fija al desplazar hacia los lados. */
+.times {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-surface);
 }
 
 .hour {
@@ -90,6 +105,9 @@
 }
 
 .item {
+  right: auto;
+  left: calc(100% * var(--lane) / var(--lanes));
+  width: calc(100% / var(--lanes));
   /* Una cita muy corta sigue siendo legible y se puede abrir. */
   min-height: var(--slot);
   padding: 1px 2px;
@@ -100,11 +118,10 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  padding: var(--space-1) var(--space-2);
+  padding: 2px var(--space-1);
   border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-primary);
+  border-left-width: 4px;
   border-radius: var(--radius-sm);
-  background: var(--color-bg);
   color: var(--color-text);
   font-size: var(--font-size-sm);
   line-height: 1.3;
@@ -112,17 +129,52 @@
 }
 
 .appointment:hover {
-  background: var(--color-secondary-hover);
+  filter: brightness(0.96);
+}
+
+.swatch {
+  width: 1.25rem;
+  height: 1rem;
+  border: 1px solid var(--color-border);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+}
+
+/* Un color por cita. La leyenda usa estas mismas clases. */
+.scheduled {
+  border-left-color: var(--color-primary);
+  background: var(--color-primary-bg);
 }
 
 .in_progress {
+  border-left-color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.completed {
   border-left-color: var(--color-success);
   background: var(--color-success-bg);
 }
 
-.completed,
 .paid {
   border-left-color: var(--color-text-muted);
+  background: var(--color-surface);
+}
+
+.walk_in {
+  border-left-color: var(--color-walk-in);
+  background: var(--color-walk-in-bg);
+}
+
+.cancelled {
+  border: 1px dashed var(--color-text-muted);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+}
+
+.cancelled .time,
+.cancelled .customer {
+  text-decoration: line-through;
 }
 
 .conflict {
@@ -147,4 +199,49 @@
 
 .meta {
   color: var(--color-text-muted);
+}
+
+/* Hora actual: la línea cruza las columnas, encima de las citas. */
+.now {
+  position: absolute;
+  top: calc(var(--start) * var(--slot));
+  right: 0;
+  left: 0;
+  z-index: 1;
+  border-top: 2px solid var(--color-focus);
+  pointer-events: none;
+}
+
+.nowLabel {
+  position: absolute;
+  top: calc(var(--start) * var(--slot));
+  right: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-focus);
+  color: var(--color-text-on-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.3;
+  transform: translateY(-50%);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  font-size: var(--font-size-sm);
+  list-style: none;
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.swatchClosed {
+  border-left-width: 1px;
+  background: color-mix(in srgb, var(--color-text-muted) 12%, transparent);
 }

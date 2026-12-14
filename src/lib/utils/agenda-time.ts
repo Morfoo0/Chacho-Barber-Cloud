@@ -141,3 +141,8 @@ export function formatGridMinutes(minutes: number): string {
   const hours = String(Math.floor(inDay / 60)).padStart(2, "0");
   return `${hours}:${String(inDay % 60).padStart(2, "0")}`;
 }
+
+/** Enlace a la agenda de un día y, si se indica, con el detalle de una cita abierto. */
+export function agendaHref(date: string, appointmentId?: string): string {
+  return `/agenda?fecha=${date}${appointmentId ? `&cita=${appointmentId}` : ""}`;
+}

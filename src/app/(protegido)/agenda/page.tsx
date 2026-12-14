@@ -2,14 +2,13 @@ import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AgendaGrid } from "@/components/agenda/AgendaGrid";
+import { AgendaBoard } from "@/components/agenda/AgendaBoard";
 import { AppointmentActions } from "@/components/agenda/AppointmentActions";
 import {
   AppointmentForm,
   type AppointmentServiceOption,
 } from "@/components/agenda/AppointmentForm";
 import { CopyWhatsAppButton } from "@/components/agenda/CopyWhatsAppButton";
-import { FormField } from "@/components/forms/FormField";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { Button } from "@/components/ui/Button";
@@ -19,6 +18,7 @@ import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import { findConflicts } from "@/lib/utils/agenda-conflicts";
 import {
   addDays,
+  agendaHref,
   currentInstant,
   formatDateTime,
   formatLongDate,
@@ -35,7 +35,12 @@ import { getCurrentUser } from "@/services/auth";
 import { listBarbers } from "@/services/barberos";
 import { listAppointments, listCancellerNames } from "@/services/citas";
 import { listCancellationReasons } from "@/services/motivos";
-import { getUserAccess, INACTIVE_USER_MESSAGE, type UserAccess } from "@/services/permissions";
+import {
+  getUserAccess,
+  INACTIVE_USER_MESSAGE,
+  listAllowedModules,
+  type UserAccess,
+} from "@/services/permissions";
 import { listServices, type Service } from "@/services/servicios";
 import type { Appointment, Barber } from "@/types/agenda";
 import { createCustomerAction } from "../clientes/actions";
@@ -51,10 +56,6 @@ import styles from "./page.module.css";
 export const metadata: Metadata = {
   title: "Agenda · Chacho Barber Cloud",
 };
-
-function agendaHref(date: string, appointmentId?: string): string {
-  return `/agenda?fecha=${date}${appointmentId ? `&cita=${appointmentId}` : ""}`;
-}
 
 function toServiceOption(service: Service): AppointmentServiceOption {
   const { id, name, price, durationMinutes, sectionId, sectionName } = service;
@@ -83,31 +84,46 @@ export default async function AgendaPage({
   const date = typeof fecha === "string" && isLocalDate(fecha) ? fecha : today;
   const access = await getUserAccess(user.id);
 
-  const header = (
-    <PageHeader
-      title="Agenda"
-      description={formatLongDate(localToInstant(date, "12:00").toISOString())}
-      actions={
-        <Link href="/inicio" className={styles.link}>
-          Volver al inicio
-        </Link>
-      }
-    />
-  );
+  const longDate = formatLongDate(localToInstant(date, "12:00").toISOString());
 
-  if (!access.ok || !access.value.canViewAgenda) {
+  const header = <PageHeader title="Agenda" />;
+
+  if (!access.ok) {
     return (
       <main className={styles.main}>
         {header}
         <Card>
-          {access.ok ? (
-            <p className={styles.text}>
-              {access.value.isActive
-                ? "No tienes acceso a la agenda. Lo tienen los barberos, el cajero con turno abierto, el encargado y el administrador."
-                : INACTIVE_USER_MESSAGE}
-            </p>
+          <ErrorMessage message={access.error.userMessage} />
+        </Card>
+      </main>
+    );
+  }
+
+  // Sin agenda, la página principal solo dice a dónde sí puede entrar.
+  if (!access.value.canViewAgenda) {
+    const modules = listAllowedModules(access.value);
+    return (
+      <main className={styles.main}>
+        <Card>
+          {!access.value.isActive ? (
+            <p className={styles.text}>{INACTIVE_USER_MESSAGE}</p>
+          ) : modules.length > 0 ? (
+            <>
+              <p className={styles.text}>No tienes acceso a la agenda. Puedes entrar a:</p>
+              <ul className={styles.modules}>
+                {modules.map((module) => (
+                  <li key={module.href}>
+                    <Link href={module.href} className={styles.link}>
+                      {module.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </>
           ) : (
-            <ErrorMessage message={access.error.userMessage} />
+            <p className={styles.text}>
+              No tienes acceso a ningún módulo. Pide al administrador que te asigne un rol.
+            </p>
           )}
         </Card>
       </main>
@@ -151,7 +167,7 @@ export default async function AgendaPage({
   // Un barbero inactivo solo aparece si tiene citas ese día.
   const columns = barbers.value.filter((barber) =>
     canViewAllAppointments
-      ? barber.isActive || active.some((a) => a.barberId === barber.id)
+      ? barber.isActive || appointments.value.some((a) => a.barberId === barber.id)
       : barber.id === barberId,
   );
   // Quien no administra la agenda (el barbero) solo agenda para sí mismo.
@@ -174,30 +190,62 @@ export default async function AgendaPage({
     <main className={styles.main}>
       {header}
 
-      {canCreateAppointments ? (
-        <div className={styles.actions}>
-          <DialogButton
-            // Se cierra al cambiar de día o después de guardar.
-            key={`nueva-${date}-${selected?.id ?? ""}`}
-            label="Nueva cita"
-            title="Nueva cita"
-          >
-            <AppointmentForm
-              action={createAppointmentAction}
-              searchCustomersAction={searchCustomersAction}
-              createCustomerAction={createCustomerAction}
-              barbers={barberOptions}
-              services={serviceOptions}
-              initialValues={emptyValues}
-              requireCustomer
-              showTime
-              submitLabel="Agendar cita"
-              pendingLabel="Agendando…"
-            />
-          </DialogButton>
-          {canModifyAppointments ? (
+      {canCreateAppointments ? null : (
+        <p className={styles.text}>Puedes consultar la agenda, pero no crear ni modificar citas.</p>
+      )}
+
+      <AgendaBoard
+        // Otro día: sin filtro y con el panel cerrado.
+        key={date}
+        date={date}
+        loadedAt={now.toISOString()}
+        barbers={columns}
+        appointments={appointments.value}
+        conflicts={conflicts}
+        selectedId={selected?.id ?? null}
+        dateNavigation={
+          <nav className={styles.dateNav} aria-label="Cambiar de día">
+            <div className={styles.day}>
+              <Link
+                href={agendaHref(addDays(date, -1))}
+                className={styles.arrow}
+                aria-label="Día anterior"
+              >
+                <span aria-hidden="true">‹</span>
+              </Link>
+              <h2 className={styles.date}>{longDate}</h2>
+              <Link
+                href={agendaHref(addDays(date, 1))}
+                className={styles.arrow}
+                aria-label="Día siguiente"
+              >
+                <span aria-hidden="true">›</span>
+              </Link>
+            </div>
+            {date === today ? null : (
+              <Link href={agendaHref(today)} className={styles.link}>
+                Hoy
+              </Link>
+            )}
+            <Form action="/agenda" className={styles.dateForm}>
+              <input
+                type="date"
+                name="fecha"
+                aria-label="Ir a la fecha"
+                defaultValue={date}
+                className={styles.dateInput}
+              />
+              <Button type="submit" variant="secondary">
+                Ver
+              </Button>
+            </Form>
+          </nav>
+        }
+        walkInButton={
+          canCreateAppointments && canModifyAppointments ? (
             <DialogButton
-              key={`sin-cita-${date}-${selected?.id ?? ""}`}
+              // Se cierra después de guardar.
+              key={selected?.id ?? ""}
               label="Sin cita"
               title="Cliente sin cita"
               variant="secondary"
@@ -219,57 +267,38 @@ export default async function AgendaPage({
                 pendingLabel="Registrando…"
               />
             </DialogButton>
-          ) : null}
-        </div>
-      ) : (
-        <p className={styles.text}>Puedes consultar la agenda, pero no crear ni modificar citas.</p>
-      )}
-
-      <Card>
-        <nav className={styles.toolbar} aria-label="Cambiar de día">
-          <Link href={agendaHref(addDays(date, -1))} className={styles.link}>
-            ← Día anterior
-          </Link>
-          <Link href={agendaHref(today)} className={styles.link}>
-            Hoy
-          </Link>
-          <Link href={agendaHref(addDays(date, 1))} className={styles.link}>
-            Día siguiente →
-          </Link>
-          <Form action="/agenda" className={styles.dateForm}>
-            <FormField
-              key={date}
-              id="fecha"
-              name="fecha"
-              type="date"
-              label="Ir a la fecha"
-              defaultValue={date}
+          ) : null
+        }
+        appointmentForm={
+          canCreateAppointments ? (
+            <>
+              <p className={styles.panelDate}>{longDate}</p>
+              <AppointmentForm
+                action={createAppointmentAction}
+                searchCustomersAction={searchCustomersAction}
+                createCustomerAction={createCustomerAction}
+                barbers={barberOptions}
+                services={serviceOptions}
+                initialValues={emptyValues}
+                requireCustomer
+                showTime
+                showDate={false}
+                showNotes={false}
+                submitLabel="Guardar cita"
+                pendingLabel="Guardando…"
+              />
+            </>
+          ) : null
+        }
+        notice={
+          conflicts.size > 0 ? (
+            <ErrorMessage
+              message="Hay citas en conflicto: una empezó tarde o se alargó y se encima con otra. Las reservas no se mueven solas; ajústalas si hace falta."
+              className={styles.notice}
             />
-            <Button type="submit" variant="secondary">
-              Ver
-            </Button>
-          </Form>
-        </nav>
-
-        {conflicts.size > 0 ? (
-          <ErrorMessage
-            message="Hay citas en conflicto: una empezó tarde o se alargó y se encima con otra. Las reservas no se mueven solas; ajústalas si hace falta."
-            className={styles.notice}
-          />
-        ) : null}
-
-        <AgendaGrid
-          date={date}
-          barbers={columns}
-          appointments={active}
-          conflicts={conflicts}
-          selectedId={selected?.id ?? null}
-          getHref={(appointment) => agendaHref(date, appointment.id)}
-        />
-        <p className={styles.hint}>
-          La zona sombreada está fuera del horario normal. También se puede agendar y atender ahí.
-        </p>
-      </Card>
+          ) : null
+        }
+      />
 
       {selected ? (
         <AppointmentDetail

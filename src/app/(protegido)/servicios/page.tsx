@@ -39,11 +39,6 @@ export default async function ServiciosPage() {
       <PageHeader
         title="Servicios"
         description="Catálogo de servicios y precios vigentes. Solo lectura."
-        actions={
-          <Link href="/inicio" className={styles.link}>
-            Volver al inicio
-          </Link>
-        }
       />
       <Card>
         {!access.ok ? (

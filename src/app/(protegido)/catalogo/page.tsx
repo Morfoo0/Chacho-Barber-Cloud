@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ActiveToggle } from "@/components/catalog/ActiveToggle";
 import { SectionForm } from "@/components/catalog/SectionForm";
@@ -80,11 +79,6 @@ export default async function CatalogoPage() {
       <PageHeader
         title="Catálogo"
         description="Secciones, servicios, precios y motivos de cancelación. Lo que se desactiva deja de ofrecerse en la agenda."
-        actions={
-          <Link href="/inicio" className={styles.link}>
-            Volver al inicio
-          </Link>
-        }
       />
       {content}
     </main>

@@ -119,8 +119,8 @@ Un barbero necesita además su ficha en `barbers` ligada al perfil (`profile_id`
 ### Entrar y salir
 
 1. Con `npm run dev` corriendo, abre <http://localhost:3000/login>.
-2. Escribe el correo y la contraseña del usuario de prueba y pulsa **Iniciar sesión**. Entrarás a `/inicio`, que muestra tu correo.
-3. Para salir, pulsa **Cerrar sesión** en `/inicio`: vuelves a `/login`.
+2. Escribe el correo y la contraseña del usuario de prueba y pulsa **Iniciar sesión**. Entrarás a la agenda (`/agenda`), la página principal. El menú lateral muestra los módulos que tu rol permite.
+3. Para salir, pulsa **Cerrar sesión** en el menú lateral: vuelves a `/login`.
 
 Detalles:
 
@@ -128,7 +128,7 @@ Detalles:
 - La sesión se guarda en cookies que administra `@supabase/ssr` (nunca en `localStorage`) y sobrevive a recargar la página. `src/proxy.ts` la refresca en cada petición.
 - Rutas públicas: `/login`, `/api/health/supabase`, `/_next/*` y archivos estáticos. Cualquier otra ruta sin sesión redirige a `/login`.
 - Cerrar sesión solo cierra la sesión de ese navegador, no la de otros dispositivos del mismo usuario.
-- Cada usuario solo ve y hace lo que permite su rol; lo decide la base de datos (RLS), no la interfaz. `/inicio` muestra tus roles y las acciones disponibles. Ver [docs/seguridad.md](docs/seguridad.md).
+- Cada usuario solo ve y hace lo que permite su rol; lo decide la base de datos (RLS), no la interfaz. El menú lateral solo muestra los módulos permitidos. Ver [docs/seguridad.md](docs/seguridad.md).
 - La recuperación de contraseña está fuera de este sprint; un administrador puede cambiarla desde **Authentication → Users**.
 
 ## Estructura
@@ -138,11 +138,11 @@ src/
 ├── proxy.ts                Refresca la sesión y protege rutas (antes middleware.ts)
 ├── app/                    Rutas (App Router): páginas, layout, error.tsx, not-found.tsx
 │   ├── login/              Inicio de sesión (página y Server Action)
-│   ├── (protegido)/        Rutas que exigen sesión; inicio/ es provisional
+│   ├── (protegido)/        Rutas que exigen sesión, con el menú lateral
 │   └── api/health/supabase/  Verificación temporal de conexión con Supabase
 ├── components/             Componentes reutilizables, sin lógica de negocio
 │   ├── ui/                 Button, Card, ErrorMessage
-│   ├── layout/             PageHeader
+│   ├── layout/             PageHeader, SideMenu
 │   ├── forms/              FormField, LoginForm
 │   └── tables/             (sprint posterior)
 ├── lib/

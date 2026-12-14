@@ -1,11 +1,18 @@
-import type { CSSProperties } from "react";
+"use client";
+
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { appointmentTone } from "@/lib/utils/agenda-filters";
+import { arrangeSideBySide } from "@/lib/utils/agenda-layout";
 import {
+  agendaHref,
   businessHours,
+  currentInstant,
   formatGridMinutes,
   formatTime,
   GRID_SLOT_MINUTES,
   minutesIntoDay,
+  toLocalDate,
 } from "@/lib/utils/agenda-time";
 import { classNames } from "@/lib/utils/class-names";
 import { APPOINTMENT_STATUS_LABELS } from "@/lib/validations";
@@ -16,13 +23,15 @@ export interface AgendaGridProps {
   /** Día que se muestra, "AAAA-MM-DD" en la hora de la barbería. */
   date: string;
   barbers: ReadonlyArray<Barber>;
-  /** Citas del día, sin canceladas (una cancelada no ocupa lugar). */
+  /** Todas las citas del día, también las canceladas. */
   appointments: ReadonlyArray<Appointment>;
   /** Citas con las que choca cada cita en conflicto (ver findConflicts). */
   conflicts: ReadonlyMap<string, Appointment[]>;
   selectedId: string | null;
-  /** Enlace al detalle de una cita. */
-  getHref: (appointment: Appointment) => string;
+  /** Hora del servidor al cargar, en ISO. Después avanza sola. */
+  loadedAt: string;
+  /** Qué citas se dibujan (filtro). Las ocultas no cambian el horario que se muestra. */
+  isVisible: (appointment: Appointment) => boolean;
 }
 
 /** Posición en filas de 15 minutos; las citas pueden caer entre dos filas. */
@@ -36,7 +45,7 @@ function position(start: number, end: number, gridStart: number): CSSProperties 
 /**
  * Cuadrícula del día: una columna por barbero y filas de 15 minutos. Muestra el
  * horario normal y se extiende si hay citas fuera de él. Cada cita se dibuja en
- * su horario RESERVADO, con su duración exacta.
+ * su horario RESERVADO, con su duración exacta; las encimadas, lado a lado.
  */
 export function AgendaGrid({
   date,
@@ -44,8 +53,10 @@ export function AgendaGrid({
   appointments,
   conflicts,
   selectedId,
-  getHref,
+  loadedAt,
+  isVisible,
 }: AgendaGridProps) {
+  const now = useNow(loadedAt);
   const { open, close } = businessHours(date);
   const placed = appointments.map((appointment) => ({
     appointment,
@@ -60,6 +71,11 @@ export function AgendaGrid({
     { length: (gridEnd - gridStart) / 60 },
     (_, index) => gridStart + index * 60,
   );
+
+  const nowMinutes = minutesIntoDay(date, now);
+  const showNow =
+    toLocalDate(new Date(now)) === date && nowMinutes >= gridStart && nowMinutes <= gridEnd;
+  const nowStyle = position(nowMinutes, nowMinutes, gridStart);
 
   return (
     <div className={styles.wrapper} role="region" aria-label="Agenda del día" tabIndex={0}>
@@ -99,6 +115,11 @@ export function AgendaGrid({
               {formatGridMinutes(minutes)}
             </span>
           ))}
+          {showNow ? (
+            <span className={styles.nowLabel} style={nowStyle}>
+              {formatGridMinutes(Math.floor(nowMinutes))}
+            </span>
+          ) : null}
         </div>
 
         {barbers.map((barber) => (
@@ -121,47 +142,70 @@ export function AgendaGrid({
                 style={position(close, gridEnd, gridStart)}
               />
             ) : null}
-            {placed
-              .filter(({ appointment }) => appointment.barberId === barber.id)
-              .map(({ appointment, start, end }) => (
+            {arrangeSideBySide(
+              placed.filter(
+                ({ appointment }) => appointment.barberId === barber.id && isVisible(appointment),
+              ),
+            ).map(({ appointment, start, end, lane, lanes }) => {
+              const hasConflict = conflicts.has(appointment.id);
+              const time = `${formatTime(appointment.scheduledAt)} – ${formatTime(appointment.endsAt)}`;
+              const customer = appointment.customerName ?? "Sin cliente";
+              const meta = [
+                hasConflict ? "⚠ Traslape" : null,
+                APPOINTMENT_STATUS_LABELS[appointment.status],
+                appointment.isWalkIn ? "Sin cita" : null,
+                appointment.isOutsideHours ? "Fuera de horario" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
                 <li
                   key={appointment.id}
                   className={styles.item}
-                  style={position(start, end, gridStart)}
+                  style={
+                    {
+                      ...position(start, end, gridStart),
+                      "--lane": lane,
+                      "--lanes": lanes,
+                    } as CSSProperties
+                  }
                 >
                   <Link
-                    href={getHref(appointment)}
+                    href={agendaHref(date, appointment.id)}
                     scroll={false}
+                    // En columnas angostas el texto se corta: completo al pasar el cursor.
+                    title={[time, customer, meta].join("\n")}
                     aria-current={appointment.id === selectedId ? "true" : undefined}
                     className={classNames(
                       styles.appointment,
-                      styles[appointment.status],
-                      conflicts.has(appointment.id) && styles.conflict,
+                      styles[appointmentTone(appointment, hasConflict)],
                       appointment.id === selectedId && styles.selected,
                     )}
                   >
+                    {/* En 24 horas, como la columna de la izquierda: cabe en media columna. */}
                     <span className={styles.time}>
-                      {formatTime(appointment.scheduledAt)} – {formatTime(appointment.endsAt)}
+                      {formatGridMinutes(start)} – {formatGridMinutes(end)}
                     </span>
-                    <span className={styles.customer}>
-                      {appointment.customerName ?? "Sin cliente"}
-                    </span>
-                    <span className={styles.meta}>
-                      {[
-                        conflicts.has(appointment.id) ? "⚠ Conflicto" : null,
-                        APPOINTMENT_STATUS_LABELS[appointment.status],
-                        appointment.isWalkIn ? "Sin cita" : null,
-                        appointment.isOutsideHours ? "Fuera de horario" : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
+                    <span className={styles.customer}>{customer}</span>
+                    <span className={styles.meta}>{meta}</span>
                   </Link>
                 </li>
-              ))}
+              );
+            })}
+            {showNow ? <li aria-hidden="true" className={styles.now} style={nowStyle} /> : null}
           </ul>
         ))}
       </div>
     </div>
   );
+}
+
+/** Hora actual en ISO. Empieza con la del servidor y avanza cada medio minuto. */
+function useNow(loadedAt: string): string {
+  const [now, setNow] = useState(loadedAt);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(currentInstant().toISOString()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }

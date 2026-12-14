@@ -62,7 +62,9 @@ export interface AppointmentFormProps {
   requireCustomer: boolean;
   /** Falso en un walk-in (hora de la base) o si la cita ya empezó. */
   showTime: boolean;
-  /** Falso en la captura rápida de un walk-in. */
+  /** Falso para usar la fecha de `initialValues` sin pedirla (panel de la agenda). */
+  showDate?: boolean;
+  /** Falso en las capturas rápidas. */
   showNotes?: boolean;
   submitLabel: string;
   pendingLabel: string;
@@ -95,6 +97,7 @@ export function AppointmentForm({
   initialValues,
   requireCustomer,
   showTime,
+  showDate = true,
   showNotes = true,
   submitLabel,
   pendingLabel,
@@ -140,16 +143,20 @@ export function AppointmentForm({
           />
           {showTime ? (
             <>
-              <FormField
-                id={`${baseId}-date`}
-                name="date"
-                type="date"
-                label="Fecha"
-                required
-                value={values.date}
-                onChange={(event) => update({ date: event.target.value })}
-                error={state.fieldErrors.date}
-              />
+              {showDate ? (
+                <FormField
+                  id={`${baseId}-date`}
+                  name="date"
+                  type="date"
+                  label="Fecha"
+                  required
+                  value={values.date}
+                  onChange={(event) => update({ date: event.target.value })}
+                  error={state.fieldErrors.date}
+                />
+              ) : (
+                <input type="hidden" name="date" value={values.date} />
+              )}
               <FormField
                 id={`${baseId}-time`}
                 name="time"

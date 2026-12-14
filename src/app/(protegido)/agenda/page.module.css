@@ -16,6 +16,11 @@
   margin: 0;
 }
 
+.modules {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+}
+
 .hint {
   margin: var(--space-2) 0 var(--space-3);
   color: var(--color-text-muted);
@@ -35,25 +40,58 @@
   cursor: pointer;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-
+.dateNav,
 .dateForm {
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
-  margin-left: auto;
+}
+
+/* Las flechas y la fecha no se separan en pantallas angostas. */
+.day {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.date {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+
+.arrow {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-secondary);
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  text-decoration: none;
+}
+
+.arrow:hover {
+  background: var(--color-secondary-hover);
+}
+
+.dateInput {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.panelDate {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
 }
 
 .detailHeader {

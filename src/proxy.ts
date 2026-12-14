@@ -6,7 +6,7 @@ import { getSupabaseEnv } from "@/lib/supabase/env";
  * Proxy de Next.js 16 (antes middleware.ts). En cada petición:
  *   1. Refresca la sesión de Supabase y reescribe las cookies si cambiaron.
  *   2. Redirige a /login cualquier ruta protegida sin sesión válida.
- *   3. Redirige a /inicio a quien ya tiene sesión y abre /login.
+ *   3. Redirige a /agenda a quien ya tiene sesión y abre /login.
  *
  * Es la primera barrera, no la única: las páginas protegidas vuelven a
  * verificar la sesión en el servidor (src/app/(protegido)/layout.tsx).
@@ -57,7 +57,7 @@ export async function proxy(request: NextRequest) {
     return redirectKeepingCookies(request, response, "/login");
   }
   if (hasSession && pathname === "/login") {
-    return redirectKeepingCookies(request, response, "/inicio");
+    return redirectKeepingCookies(request, response, "/agenda");
   }
   return response;
 }

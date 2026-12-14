@@ -18,6 +18,7 @@
   /* Colores: marca y acciones */
   --color-primary: #1f3a5f;
   --color-primary-hover: #172c48;
+  --color-primary-bg: #e8eff8;
   --color-secondary: #ffffff;
   --color-secondary-hover: #f0f0ec;
 
@@ -26,6 +27,10 @@
   --color-danger-bg: #fef3f2;
   --color-success: #067647;
   --color-success-bg: #ecfdf3;
+  --color-warning: #b54708;
+  --color-warning-bg: #fff4d6;
+  --color-walk-in: #6941c6;
+  --color-walk-in-bg: #f1ebff;
   --color-focus: #2e6bd6;
 
   /* Tipografía */
@@ -52,6 +57,7 @@
   --radius: 8px;
   --radius-sm: 4px;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 18%);
 
   /* Layout */
   --content-max-width: 1120px;
