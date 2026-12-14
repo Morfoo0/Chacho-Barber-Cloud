@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { DialogButton } from "@/components/ui/DialogButton";
 import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import { findConflicts } from "@/lib/utils/agenda-conflicts";
 import {
@@ -29,13 +30,15 @@ import {
 } from "@/lib/utils/agenda-time";
 import { formatPesos, formatPhone } from "@/lib/utils/format";
 import { buildAppointmentMessage } from "@/lib/utils/whatsapp";
-import { APPOINTMENT_STATUS_LABELS } from "@/lib/validations";
+import { APPOINTMENT_STATUS_LABELS, type CancellationReasonOption } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { listBarbers } from "@/services/barberos";
 import { listAppointments, listCancellerNames } from "@/services/citas";
+import { listCancellationReasons } from "@/services/motivos";
 import { getUserAccess, INACTIVE_USER_MESSAGE, type UserAccess } from "@/services/permissions";
 import { listServices, type Service } from "@/services/servicios";
 import type { Appointment, Barber } from "@/types/agenda";
+import { createCustomerAction } from "../clientes/actions";
 import {
   changeStatusAction,
   createAppointmentAction,
@@ -53,14 +56,16 @@ function agendaHref(date: string, appointmentId?: string): string {
   return `/agenda?fecha=${date}${appointmentId ? `&cita=${appointmentId}` : ""}`;
 }
 
-function toServiceOption({ id, name, price, durationMinutes }: Service): AppointmentServiceOption {
-  return { id, name, price, durationMinutes };
+function toServiceOption(service: Service): AppointmentServiceOption {
+  const { id, name, price, durationMinutes, sectionId, sectionName } = service;
+  return { id, name, price, durationMinutes, sectionId, sectionName };
 }
 
 /**
  * Agenda del día, una columna por barbero. El barbero ve solo la suya; el
- * cajero en turno y el administrador, todas. Lo que se oculta aquí también lo
- * rechaza la base (0013 y 0015).
+ * cajero en turno y el administrador, todas; el encargado también todas, pero
+ * solo lectura. Lo que se oculta aquí también lo rechaza la base (0013, 0015 y
+ * 0017).
  */
 export default async function AgendaPage({
   searchParams,
@@ -98,7 +103,7 @@ export default async function AgendaPage({
           {access.ok ? (
             <p className={styles.text}>
               {access.value.isActive
-                ? "No tienes acceso a la agenda. Lo tienen los barberos, el cajero con turno abierto y el administrador."
+                ? "No tienes acceso a la agenda. Lo tienen los barberos, el cajero con turno abierto, el encargado y el administrador."
                 : INACTIVE_USER_MESSAGE}
             </p>
           ) : (
@@ -109,14 +114,17 @@ export default async function AgendaPage({
     );
   }
 
-  const [barbers, services, appointments] = await Promise.all([
-    listBarbers(),
+  const [services, appointments, reasons] = await Promise.all([
     listServices(),
     listAppointments(date),
+    listCancellationReasons(),
   ]);
+  const barbers = await listBarbers(
+    appointments.ok ? appointments.value.map((a) => a.barberId) : [],
+  );
 
-  if (!barbers.ok || !services.ok || !appointments.ok) {
-    const failed = [barbers, services, appointments].find((result) => !result.ok);
+  if (!barbers.ok || !services.ok || !appointments.ok || !reasons.ok) {
+    const failed = [barbers, services, appointments, reasons].find((result) => !result.ok);
     return (
       <main className={styles.main}>
         {header}
@@ -127,35 +135,33 @@ export default async function AgendaPage({
     );
   }
 
-  const { canModifyAppointments, barberId } = access.value;
+  const { canViewAllAppointments, canCreateAppointments, canModifyAppointments, barberId } =
+    access.value;
   const active = appointments.value.filter((a) => a.status !== "cancelled");
   const cancelled = appointments.value.filter((a) => a.status === "cancelled");
   const conflicts = findConflicts(active, now);
 
-  // Solo quien administra la agenda ve el nombre de quien canceló. El barbero ve
-  // cuándo, y si fue él. Si la consulta falla, la agenda se muestra igual.
-  const cancellers = canModifyAppointments
-    ? await listCancellerNames(cancelled.map((a) => a.id))
-    : null;
-  const cancelledByLabel = (appointment: Appointment): string => {
-    if (cancellers) {
-      return (cancellers.ok && cancellers.value.get(appointment.id)) || "No disponible";
-    }
-    return appointment.cancelledBy === user.id ? "Tú" : "Otra persona";
-  };
+  // La base decide qué nombre devuelve: el barbero solo recibe el suyo. Si la
+  // consulta falla, la agenda se muestra igual.
+  const cancellers = await listCancellerNames(cancelled.map((a) => a.id));
+  const cancelledByLabel = (appointment: Appointment): string =>
+    (cancellers.ok && cancellers.value.get(appointment.id)) || "No disponible";
   const selected = appointments.value.find((a) => a.id === cita) ?? null;
 
   // Un barbero inactivo solo aparece si tiene citas ese día.
   const columns = barbers.value.filter((barber) =>
-    canModifyAppointments
+    canViewAllAppointments
       ? barber.isActive || active.some((a) => a.barberId === barber.id)
       : barber.id === barberId,
   );
-  const bookable = columns.filter((barber) => barber.isActive);
+  // Quien no administra la agenda (el barbero) solo agenda para sí mismo.
+  const bookable = columns.filter(
+    (barber) => barber.isActive && (canModifyAppointments || barber.id === barberId),
+  );
   const barberOptions = bookable.map((b) => ({ value: b.id, label: b.displayName }));
   const serviceOptions = services.value.filter((s) => s.isActive).map(toServiceOption);
   const emptyValues = {
-    // Con una sola columna (la del barbero) no hay nada que elegir.
+    // Con un solo barbero no hay nada que elegir.
     barberId: bookable.length === 1 ? (bookable[0]?.id ?? "") : "",
     customer: null,
     serviceIds: [],
@@ -167,6 +173,57 @@ export default async function AgendaPage({
   return (
     <main className={styles.main}>
       {header}
+
+      {canCreateAppointments ? (
+        <div className={styles.actions}>
+          <DialogButton
+            // Se cierra al cambiar de día o después de guardar.
+            key={`nueva-${date}-${selected?.id ?? ""}`}
+            label="Nueva cita"
+            title="Nueva cita"
+          >
+            <AppointmentForm
+              action={createAppointmentAction}
+              searchCustomersAction={searchCustomersAction}
+              createCustomerAction={createCustomerAction}
+              barbers={barberOptions}
+              services={serviceOptions}
+              initialValues={emptyValues}
+              requireCustomer
+              showTime
+              submitLabel="Agendar cita"
+              pendingLabel="Agendando…"
+            />
+          </DialogButton>
+          {canModifyAppointments ? (
+            <DialogButton
+              key={`sin-cita-${date}-${selected?.id ?? ""}`}
+              label="Sin cita"
+              title="Cliente sin cita"
+              variant="secondary"
+            >
+              <p className={styles.hint}>
+                Se registra en este momento, con la hora real, y ocupa el lugar del barbero.
+              </p>
+              <AppointmentForm
+                action={createWalkInAction}
+                searchCustomersAction={searchCustomersAction}
+                createCustomerAction={createCustomerAction}
+                barbers={barberOptions}
+                services={serviceOptions}
+                initialValues={emptyValues}
+                requireCustomer={false}
+                showTime={false}
+                showNotes={false}
+                submitLabel="Registrar e iniciar"
+                pendingLabel="Registrando…"
+              />
+            </DialogButton>
+          ) : null}
+        </div>
+      ) : (
+        <p className={styles.text}>Puedes consultar la agenda, pero no crear ni modificar citas.</p>
+      )}
 
       <Card>
         <nav className={styles.toolbar} aria-label="Cambiar de día">
@@ -221,6 +278,9 @@ export default async function AgendaPage({
           conflicts={conflicts.get(selected.id) ?? []}
           barbers={barbers.value}
           services={services.value}
+          reasons={reasons.value
+            .filter((r) => r.isActive)
+            .map(({ id, name, requiresNote }) => ({ id, name, requiresNote }))}
           access={access.value}
           userId={user.id}
           cancelledByLabel={cancelledByLabel}
@@ -228,44 +288,6 @@ export default async function AgendaPage({
       ) : cita ? (
         <Card>
           <p className={styles.text}>Esa cita no está en este día o no tienes acceso a ella.</p>
-        </Card>
-      ) : null}
-
-      <Card>
-        <h2 className={styles.title}>Nueva cita</h2>
-        <AppointmentForm
-          // Se vacía al cambiar de día o después de guardar.
-          key={`nueva-${date}-${selected?.id ?? ""}`}
-          action={createAppointmentAction}
-          searchCustomersAction={searchCustomersAction}
-          barbers={barberOptions}
-          services={serviceOptions}
-          initialValues={emptyValues}
-          requireCustomer
-          showTime
-          submitLabel="Agendar cita"
-          pendingLabel="Agendando…"
-        />
-      </Card>
-
-      {canModifyAppointments ? (
-        <Card>
-          <h2 className={styles.title}>Cliente sin cita (walk-in)</h2>
-          <p className={styles.hint}>
-            Se registra en este momento, con la hora real, y ocupa el lugar del barbero.
-          </p>
-          <AppointmentForm
-            key={`walk-in-${date}-${selected?.id ?? ""}`}
-            action={createWalkInAction}
-            searchCustomersAction={searchCustomersAction}
-            barbers={barberOptions}
-            services={serviceOptions}
-            initialValues={emptyValues}
-            requireCustomer={false}
-            showTime={false}
-            submitLabel="Registrar e iniciar"
-            pendingLabel="Registrando…"
-          />
         </Card>
       ) : null}
 
@@ -284,6 +306,11 @@ export default async function AgendaPage({
 
 function barberName(barbers: ReadonlyArray<Barber>, id: string): string {
   return barbers.find((barber) => barber.id === id)?.displayName ?? "Barbero";
+}
+
+/** "Motivo" o "Motivo: nota". */
+function cancellationText({ cancellationReason, cancellationNote }: Appointment): string {
+  return [cancellationReason, cancellationNote].filter(Boolean).join(": ") || "—";
 }
 
 function CancelledTable({
@@ -315,7 +342,7 @@ function CancelledTable({
       render: (a) => (a.cancelledAt ? formatDateTime(a.cancelledAt) : "—"),
     },
     { key: "cancelledBy", header: "Canceló", render: cancelledByLabel },
-    { key: "reason", header: "Motivo", render: (a) => a.cancellationReason ?? "—" },
+    { key: "reason", header: "Motivo", render: cancellationText },
   ];
   return (
     <DataTable
@@ -334,6 +361,7 @@ function AppointmentDetail({
   conflicts,
   barbers,
   services,
+  reasons,
   access,
   userId,
   cancelledByLabel,
@@ -343,6 +371,7 @@ function AppointmentDetail({
   conflicts: ReadonlyArray<Appointment>;
   barbers: ReadonlyArray<Barber>;
   services: ReadonlyArray<Service>;
+  reasons: ReadonlyArray<CancellationReasonOption>;
   access: UserAccess;
   userId: string;
   cancelledByLabel: (appointment: Appointment) => string;
@@ -382,7 +411,7 @@ function AppointmentDetail({
     details.push(
       ["Se canceló", appointment.cancelledAt ? formatDateTime(appointment.cancelledAt) : "—"],
       ["Canceló", cancelledByLabel(appointment)],
-      ["Motivo", appointment.cancellationReason ?? "—"],
+      ["Motivo", cancellationText(appointment)],
     );
   }
 
@@ -421,6 +450,7 @@ function AppointmentDetail({
           canStart={canModify && status === "scheduled"}
           canFinish={canModify && status === "in_progress"}
           canCancel={canCancel}
+          reasons={reasons}
         />
 
         {status === "scheduled" ? (
@@ -443,6 +473,7 @@ function AppointmentDetail({
                 key={`${appointment.id}-${appointment.updatedAt}`}
                 action={updateAppointmentAction}
                 searchCustomersAction={searchCustomersAction}
+                createCustomerAction={createCustomerAction}
                 appointmentId={appointment.id}
                 day={date}
                 barbers={barbers

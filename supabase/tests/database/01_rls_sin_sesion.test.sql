@@ -2,7 +2,7 @@
 -- Prueba: con la clave publicable y sin sesión (rol anon) no se puede leer ni
 -- escribir ninguna tabla ni llamar funciones de public. Con sesión (rol
 -- authenticated) solo existen los privilegios que conceden las migraciones
--- 0013, 0014 y 0015, tabla por tabla (lo que cada rol puede hacer lo prueban las
+-- 0013 a 0017, tabla por tabla (lo que cada rol puede hacer lo prueban las
 -- políticas en 03_permisos.test.sql y 05_agenda.test.sql).
 --
 -- Ejecutar con:  supabase test db
@@ -19,18 +19,18 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select set_config('cbc.en_transaccion', 'si', true);
-select plan(260);
+select plan(278);
 
 -- @cuerpo-inicio 01_rls_sin_sesion
--- Las 29 tablas del modelo (orden alfabético).
+-- Las 31 tablas del modelo (orden alfabético).
 select set_config('cbc.tablas', array_to_string(array[
   'appointment_services', 'appointments', 'audit_logs', 'barber_deductions',
-  'barber_pending_balances', 'barber_settlements', 'barbers', 'cash_movements',
-  'cash_shifts', 'cashier_pay_rates', 'cashier_payments', 'commissions',
+  'barber_pending_balances', 'barber_settlements', 'barbers', 'cancellation_reasons',
+  'cash_movements', 'cash_shifts', 'cashier_pay_rates', 'cashier_payments', 'commissions',
   'customers', 'daily_closings', 'inventory_movements', 'products',
   'profile_roles', 'profiles', 'purchase_items', 'purchases', 'roles',
-  'sale_discounts', 'sale_items', 'sale_payments', 'sales', 'services',
-  'shift_handoffs', 'suppliers', 'tips'
+  'sale_discounts', 'sale_items', 'sale_payments', 'sales', 'service_sections',
+  'services', 'shift_handoffs', 'suppliers', 'tips'
 ], ','), true);
 
 -- Candado: si el editor no mantuvo la transacción, SET LOCAL ROLE no tendría
@@ -44,15 +44,15 @@ begin
 end;
 $$;
 
--- 1. Las tablas de public son exactamente las 29 del modelo (1 prueba).
+-- 1. Las tablas de public son exactamente las 31 del modelo (1 prueba).
 select is(
   (select array_agg(c.relname::text order by c.relname)
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
    where n.nspname = 'public' and c.relkind = 'r'),
   string_to_array(current_setting('cbc.tablas'), ','),
-  'public tiene exactamente las 29 tablas del modelo');
+  'public tiene exactamente las 31 tablas del modelo');
 
--- 2. RLS activado en cada tabla (29 pruebas).
+-- 2. RLS activado en cada tabla (31 pruebas).
 select ok(
   coalesce((select c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname = 'public' and c.relname = t), false),
@@ -60,7 +60,7 @@ select ok(
 from unnest(string_to_array(current_setting('cbc.tablas'), ',')) as t;
 
 -- 3. Sin sesión (clave publicable): todo rechazado con "permission denied"
---    (4 × 29 + 2 = 118 pruebas). Las escrituras llevan WHERE false: el permiso
+--    (4 × 31 + 2 = 126 pruebas). Las escrituras llevan WHERE false: el permiso
 --    se revisa igual, pero aunque el rol no cambiara no tocarían ninguna fila.
 --    Se inserta solo id: appointments tiene una columna generada (0015) que no
 --    admite valores.
@@ -85,17 +85,18 @@ select throws_ok($$select public.has_role(gen_random_uuid(), 'admin')$$, '42501'
 
 reset role;
 
--- 4. Con sesión (authenticated), 112 pruebas.
---    Matriz de privilegios esperada (migraciones 0013 a 0015). 'update(...)' = UPDATE
+-- 4. Con sesión (authenticated), 120 pruebas.
+--    Matriz de privilegios esperada (migraciones 0013 a 0017). 'insert(...)' y 'update(...)' = INSERT o UPDATE
 --    solo de esas columnas. Vacío = ningún privilegio.
 select set_config('cbc.privilegios', $${
   "appointment_services":    "select,insert,update,delete",
-  "appointments":            "select,insert,update(barber_id cancellation_reason customer_id ends_at notes scheduled_at status)",
+  "appointments":            "select,insert,update(barber_id cancellation_note cancellation_reason_id customer_id ends_at notes scheduled_at status)",
   "audit_logs":              "",
   "barber_deductions":       "",
   "barber_pending_balances": "",
   "barber_settlements":      "",
   "barbers":                 "select",
+  "cancellation_reasons":    "select,insert(code is_active name sort_order),update(is_active name sort_order)",
   "cash_movements":          "select,insert",
   "cash_shifts":             "select,insert,update(closed_at status)",
   "cashier_pay_rates":       "",
@@ -114,18 +115,26 @@ select set_config('cbc.privilegios', $${
   "sale_items":              "select,insert,delete",
   "sale_payments":           "select,insert,delete",
   "sales":                   "select,insert,update(appointment_id cancelled_at cancelled_by customer_id paid_at status void_reason voided_at voided_by)",
-  "services":                "select",
+  "service_sections":        "select,insert(is_active name sort_order),update(is_active name sort_order)",
+  "services":                "select,insert(duration_minutes is_active level name price section_id),update(duration_minutes is_active level name price section_id)",
   "shift_handoffs":          "select,insert,update(to_shift_id verification_notes verified_amount verified_at)",
   "suppliers":               "",
   "tips":                    "select,insert,delete"
 }$$, true);
 
--- 4a. Privilegios EXACTOS por tabla, leídos del catálogo (29 pruebas). Un
+-- 4a. Privilegios EXACTOS por tabla, leídos del catálogo (31 pruebas). Un
 --     privilegio de más o de menos hace fallar la prueba de esa tabla.
 select is(
   concat_ws(',',
     case when has_table_privilege('authenticated', format('public.%I', e.tabla), 'select') then 'select' end,
-    case when has_table_privilege('authenticated', format('public.%I', e.tabla), 'insert') then 'insert' end,
+    case when has_table_privilege('authenticated', format('public.%I', e.tabla), 'insert') then 'insert'
+         when has_any_column_privilege('authenticated', format('public.%I', e.tabla), 'insert') then
+           'insert(' || (select string_agg(a.attname, ' ' order by a.attname)
+                         from pg_attribute a
+                         where a.attrelid = format('public.%I', e.tabla)::regclass and a.attnum > 0
+                           and not a.attisdropped
+                           and has_column_privilege('authenticated', a.attrelid, a.attnum, 'insert')) || ')'
+    end,
     case when has_table_privilege('authenticated', format('public.%I', e.tabla), 'update') then 'update'
          when has_any_column_privilege('authenticated', format('public.%I', e.tabla), 'update') then
            'update(' || (select string_agg(a.attname, ' ' order by a.attname)
@@ -140,7 +149,7 @@ select is(
   format('authenticated tiene exactamente estos privilegios en %s: %s', e.tabla, coalesce(nullif(e.privilegios, ''), 'ninguno')))
 from (select * from jsonb_each_text(current_setting('cbc.privilegios')::jsonb) order by 1) as e(tabla, privilegios);
 
--- 4b. Toda operación SIN privilegio se rechaza al intentarla (81 pruebas): las
+-- 4b. Toda operación SIN privilegio se rechaza al intentarla (87 pruebas): las
 --     mismas pruebas que antes de 0013 (permission denied, 42501), ahora solo
 --     para las operaciones que siguen cerradas. En tablas con UPDATE por
 --     columna se prueba modificar el id, que no está concedido. Las operaciones
@@ -158,7 +167,9 @@ from (
       else format('delete from public.%I where false', e.tabla)
     end as sentencia,
     format('authenticated no puede %s %s (sin privilegio)',
-           case when o.op = 'update' and e.privilegios like '%update(%' then 'modificar el id de' else o.verbo end,
+           case when o.op = 'update' and e.privilegios like '%update(%' then 'modificar el id de'
+                when o.op = 'insert' and e.privilegios like '%insert(%' then 'insertar el id en'
+                else o.verbo end,
            e.tabla) as descripcion
   from jsonb_each_text(current_setting('cbc.privilegios')::jsonb) as e(tabla, privilegios)
   cross join (values (1, 'select', 'leer'), (2, 'insert', 'insertar en'),

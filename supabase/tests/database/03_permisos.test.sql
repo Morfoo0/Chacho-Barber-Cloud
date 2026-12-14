@@ -64,9 +64,9 @@ insert into barbers (id, profile_id, display_name, commission_rate) values
   ('f2000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'Barbero Uno',       55),
   ('f2000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000003', 'Barbero Dos',       55);
 
-insert into services (id, name, price, level, duration_minutes) values
-  ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150, 'large', 40),
-  ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100, 'medium', 20);
+insert into services (id, name, price, level, duration_minutes, section_id) values
+  ('f3000000-0000-4000-8000-000000000001', 'Corte (prueba permisos)', 150, 'large', 40, '31000000-0000-4000-8000-000000000001'),
+  ('f3000000-0000-4000-8000-000000000002', 'Barba (prueba permisos)', 100, 'medium', 20, '31000000-0000-4000-8000-000000000001');
 
 insert into customers (id, full_name, phone, created_by) values
   ('f4000000-0000-4000-8000-000000000001', 'Cliente Permisos', '5550199301', 'f1000000-0000-4000-8000-000000000004');
@@ -86,6 +86,10 @@ insert into cash_shifts (id, daily_closing_id, cashier_id, shift_type, status, o
 -- Citas:
 --   A1: del barbero 1, creada por él.          A2: del barbero 2, creada por él.
 --   A3: del barbero 1, creada por la cajera 1. A4: del dueño, creada por él.
+-- Motivo de cancelación propio: los reales pueden estar desactivados.
+insert into cancellation_reasons (id, code, name, sort_order) values
+  ('f3200000-0000-4000-8000-000000000001', 'prueba_03', 'Motivo de prueba (03)', 90);
+
 insert into appointments (id, customer_id, barber_id, scheduled_at, ends_at, created_by) values
   ('f8000000-0000-4000-8000-000000000001', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-10 10:00-06', '2027-04-10 10:40-06', 'f1000000-0000-4000-8000-000000000002'),
   ('f8000000-0000-4000-8000-000000000002', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000003', '2027-04-10 11:00-06', '2027-04-10 11:40-06', 'f1000000-0000-4000-8000-000000000003'),
@@ -229,13 +233,13 @@ select * from (values
    $q$delete from appointments where id = 'f8000000-0000-4000-8000-000000000001'$q$,
    '42501', null, null),
   (12, 'barbero1', 'Control: barbero cancela su propia cita (P3): permitido, guarda quién y cuándo',
-   $q$update appointments set status = 'cancelled', cancellation_reason = 'El cliente avisó' where id = 'f8000000-0000-4000-8000-000000000001'$q$,
+   $q$update appointments set status = 'cancelled', cancellation_reason_id = 'f3200000-0000-4000-8000-000000000001' where id = 'f8000000-0000-4000-8000-000000000001'$q$,
    'ok', null,
    $q$select status = 'cancelled' and cancelled_by = 'f1000000-0000-4000-8000-000000000002' and cancelled_at is not null
              and updated_by = 'f1000000-0000-4000-8000-000000000002' and scheduled_at = '2027-04-10 10:00-06'
       from appointments where id = 'f8000000-0000-4000-8000-000000000001'$q$),
   (13, 'barbero1', 'Barbero cancela su cita e intenta poner otro responsable y otra fecha: rechazado (esas columnas no se pueden enviar desde 0015)',
-   $q$update appointments set status = 'cancelled', cancellation_reason = 'El cliente avisó', cancelled_by = 'f1000000-0000-4000-8000-000000000004', cancelled_at = '2020-01-01' where id = 'f8000000-0000-4000-8000-000000000001'$q$,
+   $q$update appointments set status = 'cancelled', cancellation_reason_id = 'f3200000-0000-4000-8000-000000000001', cancelled_by = 'f1000000-0000-4000-8000-000000000004', cancelled_at = '2020-01-01' where id = 'f8000000-0000-4000-8000-000000000001'$q$,
    '42501', null, null),
   (14, 'barbero1', 'Control: barbero crea una cita para él, con su servicio: permitido',
    $q$insert into appointments (id, customer_id, barber_id, scheduled_at, ends_at, created_by) values ('f8000000-0000-4000-8000-000000000009', 'f4000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000002', '2027-04-12 10:00-06', '2027-04-12 11:00-06', 'f1000000-0000-4000-8000-000000000002');
@@ -253,7 +257,7 @@ select * from (values
    'ok', null,
    $q$select updated_by = 'f1000000-0000-4000-8000-000000000001' and scheduled_at = '2027-04-10 14:00-06' from appointments where id = 'f8000000-0000-4000-8000-000000000004'$q$),
   (18, 'dueno', 'Control: dueño cancela su propia cita como barbero: permitido',
-   $q$update appointments set status = 'cancelled', cancellation_reason = 'No podrá atender' where id = 'f8000000-0000-4000-8000-000000000004'$q$,
+   $q$update appointments set status = 'cancelled', cancellation_reason_id = 'f3200000-0000-4000-8000-000000000001' where id = 'f8000000-0000-4000-8000-000000000004'$q$,
    'ok', null, null),
   -- ===========================================================================
   -- B. Citas: cajero (prueba obligatoria 5) y otros usuarios
@@ -267,7 +271,7 @@ select * from (values
    $q$update appointment_services set service_id = 'f3000000-0000-4000-8000-000000000002', quoted_price = 100 where appointment_id = 'f8000000-0000-4000-8000-000000000002'$q$,
    'ok', null, null),
   (21, 'cajera1', '5c. Cajero en turno cancela una cita: permitido, queda a su nombre',
-   $q$update appointments set status = 'cancelled', cancellation_reason = 'El cliente llamó' where id = 'f8000000-0000-4000-8000-000000000003'$q$,
+   $q$update appointments set status = 'cancelled', cancellation_reason_id = 'f3200000-0000-4000-8000-000000000001' where id = 'f8000000-0000-4000-8000-000000000003'$q$,
    'ok', null,
    $q$select cancelled_by = 'f1000000-0000-4000-8000-000000000004' from appointments where id = 'f8000000-0000-4000-8000-000000000003'$q$),
   (22, 'cajera1', '5d. Cajero en turno cambia quién creó una cita: rechazado',
@@ -359,7 +363,7 @@ select * from (values
    '42501', null, null),
   (46, 'barbero1', '7b. Usuario sin rol admin cambia el precio de un servicio: rechazado',
    $q$update services set price = 1 where id = 'f3000000-0000-4000-8000-000000000001'$q$,
-   '42501', null, null),
+   '0 filas', null, null),
   (47, 'cajera1', '7c. Usuario sin rol admin cambia el porcentaje de comisión de un barbero: rechazado',
    $q$update barbers set commission_rate = 100 where id = 'f2000000-0000-4000-8000-000000000002'$q$,
    '42501', null, null),

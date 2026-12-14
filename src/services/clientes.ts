@@ -6,9 +6,10 @@ import type { CustomerInput, CustomerSearch } from "@/lib/validations";
 /**
  * Clientes (tabla `customers`). Usa el cliente de servidor con la clave
  * publicable y la sesión del usuario: la base decide qué puede hacer
- * (migraciones 0014 y 0016):
- *   * consultar y dar de alta: barbero activo, cajero (con o sin turno) y
- *     administrador;
+ * (migraciones 0014, 0016 y 0017):
+ *   * consultar: barbero activo, cajero (con o sin turno), administrador y
+ *     encargado;
+ *   * dar de alta: los mismos, menos el encargado;
  *   * editar nombre, teléfono y notas: cajero en turno y administrador;
  *   * borrar: nadie (aquí no existe esa función).
  */

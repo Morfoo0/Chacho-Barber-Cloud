@@ -8,7 +8,11 @@ import {
   type AppError,
   type Result,
 } from "@/lib/utils/errors";
-import { isAppointmentStatus, type AppointmentInput } from "@/lib/validations";
+import {
+  isAppointmentStatus,
+  type AppointmentInput,
+  type CancellationInput,
+} from "@/lib/validations";
 import type { Appointment, AppointmentServiceItem } from "@/types/agenda";
 
 /**
@@ -17,15 +21,16 @@ import type { Appointment, AppointmentServiceItem } from "@/types/agenda";
  * cada quien (migraciones 0013 y 0015).
  *   * Crear y modificar: funciones create_appointment y update_appointment, que
  *     guardan la cita y sus servicios todo o nada.
- *   * Iniciar, terminar y cancelar: UPDATE de `status`. La hora real, quién y
- *     cuándo los pone la base.
+ *   * Iniciar, terminar y cancelar: UPDATE de `status` (y, al cancelar, motivo y
+ *     nota). La hora real, quién canceló y cuándo los pone la base.
  */
 
 // Las relaciones se nombran por su llave foránea para que no sean ambiguas.
 const APPOINTMENT_COLUMNS = `
   id, barber_id, customer_id, scheduled_at, ends_at, started_at, finished_at, status,
-  is_walk_in, is_outside_hours, notes, created_by, updated_at, cancelled_at, cancelled_by,
-  cancellation_reason,
+  is_walk_in, is_outside_hours, notes, created_by, updated_at, cancelled_at,
+  cancellation_note,
+  reason:cancellation_reasons!appointments_cancellation_reason_id_fkey(name),
   customer:customers!appointments_customer_id_fkey(full_name, phone),
   items:appointment_services!appointment_services_appointment_id_fkey(
     service_id, quoted_price,
@@ -92,8 +97,8 @@ function toAppointment(row: unknown): Appointment | null {
     createdBy: row.created_by,
     updatedAt: row.updated_at,
     cancelledAt: text(row.cancelled_at),
-    cancelledBy: text(row.cancelled_by),
-    cancellationReason: text(row.cancellation_reason),
+    cancellationReason: isRecord(row.reason) ? text(row.reason.name) : null,
+    cancellationNote: text(row.cancellation_note),
     services: items.map(toServiceItem).filter((s): s is AppointmentServiceItem => s !== null),
   };
 }
@@ -130,8 +135,9 @@ export async function listAppointments(date: string): Promise<Result<Appointment
 }
 
 /**
- * Nombre de quien canceló cada cita, por id de cita. Solo para cajero en turno y
- * administrador: a los demás la base les responde 42501 (migración 0015).
+ * Quién canceló cada cita, por id de cita. La base decide qué responder (0017):
+ * el nombre a administrador, encargado y cajero en turno; al barbero, su nombre si
+ * fue él u "Otra persona" si no.
  */
 export async function listCancellerNames(
   appointmentIds: ReadonlyArray<string>,
@@ -204,7 +210,9 @@ export async function updateAppointment(
 }
 
 export type AppointmentChange =
-  { status: "in_progress" } | { status: "completed" } | { status: "cancelled"; reason: string };
+  | { status: "in_progress" }
+  | { status: "completed" }
+  | ({ status: "cancelled" } & CancellationInput);
 
 /** Inicia, termina o cancela una cita. */
 export async function changeAppointmentStatus(
@@ -217,7 +225,11 @@ export async function changeAppointmentStatus(
       .from("appointments")
       .update(
         change.status === "cancelled"
-          ? { status: change.status, cancellation_reason: change.reason }
+          ? {
+              status: change.status,
+              cancellation_reason_id: change.reasonId,
+              cancellation_note: change.note,
+            }
           : { status: change.status },
       )
       .eq("id", id)

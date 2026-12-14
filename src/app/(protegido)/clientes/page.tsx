@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ErrorMessage } from "@/components/ui/ErrorMessage";
 import { formatPhone } from "@/lib/utils/format";
-import { CUSTOMER_SEARCH_MAX_LENGTH, parseCustomerSearch } from "@/lib/validations";
+import { CUSTOMER_SEARCH_MAX_LENGTH, parseCustomerSearch, splitFullName } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { CUSTOMER_LIST_LIMIT, searchCustomers, type Customer } from "@/services/clientes";
 import { customerDenialReason, getUserAccess } from "@/services/permissions";
@@ -22,7 +22,8 @@ export const metadata: Metadata = {
 };
 
 /**
- * Clientes: búsqueda (nombre parcial o prefijo de teléfono), lista y alta.
+ * Clientes: búsqueda (nombre parcial o prefijo de teléfono), lista y alta. El
+ * encargado solo consulta.
  * La edición aparece solo a quien puede editar (cajero en turno o
  * administrador); aunque apareciera por error, la base la rechazaría.
  */
@@ -63,17 +64,18 @@ export default async function ClientesPage({
     );
   }
 
-  if (!access.value.canManageCustomers) {
+  if (!access.value.canViewCustomers) {
     return (
       <main className={styles.main}>
         {header}
         <Card>
-          <p className={styles.text}>{customerDenialReason(access.value, "create")}</p>
+          <p className={styles.text}>{customerDenialReason(access.value, "view")}</p>
         </Card>
       </main>
     );
   }
 
+  const canCreate = access.value.canCreateCustomers;
   const canEdit = access.value.canEditCustomers;
   const search = parseCustomerSearch(query);
   const result = await searchCustomers(search);
@@ -98,7 +100,7 @@ export default async function ClientesPage({
             <CustomerForm
               action={updateCustomerAction}
               customerId={c.id}
-              initialValues={{ fullName: c.fullName, phone: c.phone, notes: c.notes ?? "" }}
+              initialValues={{ ...splitFullName(c.fullName), phone: c.phone, notes: c.notes ?? "" }}
               submitLabel="Guardar cambios"
               pendingLabel="Guardando…"
             />
@@ -112,14 +114,16 @@ export default async function ClientesPage({
     <main className={styles.main}>
       {header}
 
-      <Card>
-        <h2 className={styles.title}>Nuevo cliente</h2>
-        <CustomerForm
-          action={createCustomerAction}
-          submitLabel="Registrar cliente"
-          pendingLabel="Registrando…"
-        />
-      </Card>
+      {canCreate ? (
+        <Card>
+          <h2 className={styles.title}>Nuevo cliente</h2>
+          <CustomerForm
+            action={createCustomerAction}
+            submitLabel="Registrar cliente"
+            pendingLabel="Registrando…"
+          />
+        </Card>
+      ) : null}
 
       <Card>
         <h2 className={styles.title}>Buscar</h2>
@@ -146,7 +150,9 @@ export default async function ClientesPage({
         </p>
 
         {canEdit ? null : (
-          <p className={styles.hint}>{customerDenialReason(access.value, "edit")}</p>
+          <p className={styles.hint}>
+            {customerDenialReason(access.value, canCreate ? "edit" : "create")}
+          </p>
         )}
 
         {result.ok ? (

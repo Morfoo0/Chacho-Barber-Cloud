@@ -34,9 +34,10 @@ export interface Appointment {
   notes: string | null;
   createdBy: string;
   updatedAt: string;
-  /** Cuándo y quién (perfil) la canceló; los pone la base. */
+  /** Cuándo se canceló; lo pone la base. Quién: listCancellerNames. */
   cancelledAt: string | null;
-  cancelledBy: string | null;
+  /** Nombre del motivo; nulo si no está cancelada. */
   cancellationReason: string | null;
+  cancellationNote: string | null;
   services: AppointmentServiceItem[];
 }

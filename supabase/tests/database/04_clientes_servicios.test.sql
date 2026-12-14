@@ -1,5 +1,5 @@
 -- =============================================================================
--- Prueba: clientes y servicios (migraciones 0014 y 0016).
+-- Prueba: clientes y servicios (migraciones 0014, 0016 y 0017).
 --
 --   A. Restricciones y catálogo real (como postgres).
 --   B. Sin sesión (anon): ningún acceso a clientes ni servicios.
@@ -144,20 +144,20 @@ select "is"(
   'Catálogo real: Corte mediano, $100, nivel Mediano');
 
 select throws_ok(
-  $$insert into services (name, price, level, duration_minutes) values ('Servicio negativo (04)', -1, 'large', 40)$$,
+  $$insert into services (name, price, level, duration_minutes, section_id) values ('Servicio negativo (04)', -1, 'large', 40, '31000000-0000-4000-8000-000000000001')$$,
   '23514', null, 'Precio de servicio negativo: rechazado');
 
 select throws_ok(
-  $$insert into services (name, price, level, duration_minutes) values ('Servicio con centavos (04)', 170.50, 'large', 40)$$,
+  $$insert into services (name, price, level, duration_minutes, section_id) values ('Servicio con centavos (04)', 170.50, 'large', 40, '31000000-0000-4000-8000-000000000001')$$,
   '23514', null, 'Precio de servicio con centavos ($170.50): rechazado');
 
 select throws_ok(
-  $$insert into services (name, price, level, duration_minutes) values ('Servicio nivel inválido (04)', 150, 'chico', 40)$$,
+  $$insert into services (name, price, level, duration_minutes, section_id) values ('Servicio nivel inválido (04)', 150, 'chico', 40, '31000000-0000-4000-8000-000000000001')$$,
   '23514', null, 'Nivel de servicio distinto de Grande/Mediano: rechazado');
 
-select throws_ok(
-  $$insert into services (name, price, duration_minutes) values ('Servicio sin nivel (04)', 150, 40)$$,
-  '23502', null, 'Servicio sin nivel: rechazado');
+select lives_ok(
+  $$insert into services (name, price, duration_minutes, section_id) values ('Servicio sin nivel (04)', 150, 40, '31000000-0000-4000-8000-000000000001')$$,
+  'Servicio sin nivel: permitido desde 0017 (no todos son cortes)');
 
 -- =============================================================================
 -- B. Sin sesión (anon): ningún acceso (5 pruebas)
@@ -295,7 +295,7 @@ from (values
    $q$select * from customers where phone like '55501994%'$q$,
    'ok', null, null),
   -- ---------------------------------------------------------------------------
-  -- Servicios: lectura por rol, sin escritura
+  -- Servicios: lectura por rol; escriben administrador y encargado (0017, ver 06)
   -- ---------------------------------------------------------------------------
   (28, 'barbero', 'Barbero activo lee el catálogo de servicios: permitido',
    $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
@@ -306,21 +306,21 @@ from (values
   (30, 'admin', 'Administrador lee el catálogo de servicios: permitido',
    $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
    'ok', null, null),
-  (31, 'cajera2', 'Cajero SIN turno lee servicios: no ve ninguno',
+  (31, 'cajera2', 'Cajero SIN turno lee el catálogo de servicios: permitido (0017)',
    $q$select * from services$q$,
-   '0 filas', null, null),
+   'ok', null, null),
   (32, 'sinrol', 'Usuario sin rol lee servicios: no ve ninguno',
    $q$select * from services$q$,
    '0 filas', null, null),
-  (33, 'admin', 'Administrador cambia un precio: rechazado (pendiente P30)',
+  (33, 'admin', 'Administrador cambia un precio: permitido (0017)',
    $q$update services set price = 200 where id = '30000000-0000-4000-8000-000000000001'$q$,
-   '42501', null, null),
+   'ok', null, $q$select price = 200 from services where id = '30000000-0000-4000-8000-000000000001'$q$),
   (34, 'cajera1', 'Cajero en turno cambia un precio: rechazado',
    $q$update services set price = 200 where id = '30000000-0000-4000-8000-000000000001'$q$,
-   '42501', null, null),
-  (35, 'admin', 'Administrador crea un servicio: rechazado',
-   $q$insert into services (name, price, level, duration_minutes) values ('Servicio nuevo (04)', 150, 'large', 40)$q$,
-   '42501', null, null),
+   '0 filas', null, null),
+  (35, 'admin', 'Administrador crea un servicio: permitido (0017)',
+   $q$insert into services (name, price, level, duration_minutes, section_id) values ('Servicio nuevo (04)', 150, 'large', 40, '31000000-0000-4000-8000-000000000001')$q$,
+   'ok', null, null),
   (36, 'admin', 'Administrador borra un servicio: rechazado',
    $q$delete from services where id = '30000000-0000-4000-8000-000000000002'$q$,
    '42501', null, null),

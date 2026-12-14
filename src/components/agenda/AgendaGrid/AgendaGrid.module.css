@@ -28,7 +28,27 @@
 }
 
 .barber {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
   border-left: 1px solid var(--color-border);
+}
+
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-text-on-primary);
+}
+
+.avatar svg {
+  width: 1.5rem;
+  height: 1.5rem;
 }
 
 .times,

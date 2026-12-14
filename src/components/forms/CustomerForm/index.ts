@@ -5,4 +5,5 @@ export {
   type CustomerFormProps,
   type CustomerFormState,
   type CustomerFormValues,
+  type SavedCustomer,
 } from "./CustomerForm";

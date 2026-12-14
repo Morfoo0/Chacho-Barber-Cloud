@@ -28,6 +28,7 @@ const ACTIONS: ReadonlyArray<{ label: string; allowed: (access: UserAccess) => b
   { label: "Crear citas", allowed: (a) => a.canCreateAppointments },
   { label: "Modificar citas", allowed: (a) => a.canModifyAppointments },
   { label: "Cancelar tus propias citas", allowed: (a) => a.canCancelOwnAppointments },
+  { label: "Administrar secciones, servicios y precios", allowed: (a) => a.canManageCatalog },
   { label: "Abrir tu turno de caja", allowed: (a) => a.canOpenShift },
   { label: "Operar la caja (cobros, movimientos, cierre)", allowed: (a) => a.canOperateCash },
 ];
@@ -39,8 +40,9 @@ const MODULES: ReadonlyArray<{
   allowed: (access: UserAccess) => boolean;
 }> = [
   { href: "/agenda", label: "Agenda", allowed: (a) => a.canViewAgenda },
-  { href: "/clientes", label: "Clientes", allowed: (a) => a.canManageCustomers },
+  { href: "/clientes", label: "Clientes", allowed: (a) => a.canViewCustomers },
   { href: "/servicios", label: "Servicios", allowed: (a) => a.canViewServices },
+  { href: "/catalogo", label: "Catálogo", allowed: (a) => a.canManageCatalog },
 ];
 
 /** Pantalla de inicio: sesión, permisos y módulos disponibles. */

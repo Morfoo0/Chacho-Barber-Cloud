@@ -75,8 +75,17 @@ export function AgendaGrid({
         <div className={styles.corner} aria-hidden="true" />
         {barbers.map((barber) => (
           <h3 key={barber.id} className={styles.barber}>
-            {barber.displayName}
-            {barber.isActive ? null : " (inactivo)"}
+            {/* Icono genérico: las fotos de los barberos están pausadas. */}
+            <span className={styles.avatar} aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z" />
+              </svg>
+            </span>
+            <span>
+              {barber.displayName}
+              {barber.isActive ? null : " (inactivo)"}
+            </span>
           </h3>
         ))}
 

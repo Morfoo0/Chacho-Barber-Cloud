@@ -1,6 +1,4 @@
 import { isLocalDate, isLocalTime, localToInstant } from "@/lib/utils/agenda-time";
-import { validateRequiredText } from "./required-text";
-import type { ValidationResult } from "./types";
 
 /** Estados de una cita, como los guarda `appointments.status` (migración 0015). */
 export const APPOINTMENT_STATUSES = [
@@ -26,7 +24,7 @@ export function isAppointmentStatus(value: unknown): value is AppointmentStatus 
 }
 
 export const APPOINTMENT_NOTES_MAX_LENGTH = 500;
-export const CANCELLATION_REASON_MAX_LENGTH = 200;
+export const CANCELLATION_NOTE_MAX_LENGTH = 120;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -105,10 +103,41 @@ export function validateAppointmentInput(
   };
 }
 
-/** El motivo de cancelación es obligatorio para todos (migración 0015). */
-export function validateCancellationReason(input: string): ValidationResult<string> {
-  return validateRequiredText(input, {
-    label: "El motivo de cancelación",
-    maxLength: CANCELLATION_REASON_MAX_LENGTH,
-  });
+/** Motivo activo que se puede elegir al cancelar. */
+export interface CancellationReasonOption {
+  id: string;
+  name: string;
+  /** El motivo "otro" exige una nota. */
+  requiresNote: boolean;
+}
+
+/** Cancelación lista para enviarse a la base. Quién y cuándo los pone la base. */
+export interface CancellationInput {
+  reasonId: string;
+  note: string | null;
+}
+
+export type CancellationFieldErrors = Partial<Record<keyof CancellationInput, string>>;
+
+/**
+ * El motivo es obligatorio para todos y sale de la lista de motivos activos; la
+ * nota solo es obligatoria con "otro". La base exige lo mismo (migración 0017).
+ */
+export function validateCancellation(
+  input: { reasonId: string; note: string },
+  activeReasons: ReadonlyArray<CancellationReasonOption>,
+): { ok: true; value: CancellationInput } | { ok: false; fieldErrors: CancellationFieldErrors } {
+  const fieldErrors: CancellationFieldErrors = {};
+  const reason = activeReasons.find((option) => option.id === input.reasonId);
+  const note = input.note.trim();
+
+  if (!reason) fieldErrors.reasonId = "Elige un motivo de la lista.";
+  if (reason?.requiresNote && note === "") {
+    fieldErrors.note = "Escribe una nota que explique el motivo.";
+  } else if (note.length > CANCELLATION_NOTE_MAX_LENGTH) {
+    fieldErrors.note = `La nota debe tener como máximo ${CANCELLATION_NOTE_MAX_LENGTH} caracteres.`;
+  }
+
+  if (!reason || fieldErrors.note) return { ok: false, fieldErrors };
+  return { ok: true, value: { reasonId: reason.id, note: note || null } };
 }
