@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { classNames } from "@/lib/utils/class-names";
 import styles from "./DataTable.module.css";
 
 export interface DataTableColumn<T> {
@@ -16,6 +17,8 @@ export interface DataTableProps<T> {
   getRowKey: (row: T) => string;
   /** Texto cuando no hay filas. */
   emptyMessage: string;
+  /** Filas separadas por una línea de 0.5px, para listas que van sin tarjeta. */
+  hairline?: boolean;
 }
 
 /** Tabla simple de solo presentación. Funciona en Server Components. */
@@ -25,6 +28,7 @@ export function DataTable<T>({
   rows,
   getRowKey,
   emptyMessage,
+  hairline = false,
 }: DataTableProps<T>) {
   if (rows.length === 0) {
     return <p className={styles.empty}>{emptyMessage}</p>;
@@ -32,7 +36,7 @@ export function DataTable<T>({
 
   return (
     <div className={styles.wrapper}>
-      <table className={styles.table}>
+      <table className={classNames(styles.table, hairline && styles.hairline)}>
         <caption className={styles.caption}>{caption}</caption>
         <thead>
           <tr>

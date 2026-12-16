@@ -162,3 +162,49 @@ export async function updateCustomer(id: string, input: CustomerInput): Promise<
     return failure("Error inesperado al editar el cliente", error);
   }
 }
+
+/** Tope de citas que se leen para calcular la última visita de una página de clientes. */
+const LAST_VISIT_ROW_LIMIT = 1000;
+
+/**
+ * Última visita (cita terminada o cobrada) de cada cliente, en ISO, por id. Un
+ * cliente sin visitas no aparece. La base decide qué citas ve cada quien (0015 y
+ * 0017): un barbero solo recibe las suyas, así que para él es la última visita
+ * CON ÉL, y no puede saber si hubo otra con otro barbero.
+ *
+ * Lee las citas más recientes primero, hasta LAST_VISIT_ROW_LIMIT: con muchísimo
+ * historial, a un cliente que no viene hace tiempo podría faltarle la fecha.
+ */
+export async function listLastVisits(
+  customerIds: ReadonlyArray<string>,
+): Promise<Result<Map<string, string>>> {
+  if (customerIds.length === 0) return { ok: true, value: new Map() };
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("appointments")
+      .select("customer_id, scheduled_at")
+      .in("customer_id", [...customerIds])
+      .in("status", ["completed", "paid"])
+      .order("scheduled_at", { ascending: false })
+      .limit(LAST_VISIT_ROW_LIMIT);
+    if (error) return failure("No se pudieron leer las últimas visitas", error);
+
+    const lastVisits = new Map<string, string>();
+    for (const row of Array.isArray(data) ? (data as unknown[]) : []) {
+      if (typeof row !== "object" || row === null) continue;
+      const { customer_id: customerId, scheduled_at: scheduledAt } = row as Record<string, unknown>;
+      // Vienen de la más reciente a la más antigua: la primera de cada cliente es la última visita.
+      if (
+        typeof customerId === "string" &&
+        typeof scheduledAt === "string" &&
+        !lastVisits.has(customerId)
+      ) {
+        lastVisits.set(customerId, scheduledAt);
+      }
+    }
+    return { ok: true, value: lastVisits };
+  } catch (error) {
+    return failure("Error inesperado al leer las últimas visitas", error);
+  }
+}

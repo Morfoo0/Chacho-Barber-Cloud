@@ -34,6 +34,9 @@ function readText(formData: FormData, name: string): string {
 function finish(result: Result<null>): string | null {
   if (!result.ok) return result.error.userMessage;
   revalidatePath("/catalogo");
+  revalidatePath("/catalogo/secciones");
+  revalidatePath("/catalogo/servicios");
+  revalidatePath("/catalogo/motivos");
   revalidatePath("/servicios");
   revalidatePath("/agenda");
   return null;

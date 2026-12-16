@@ -1,31 +1,26 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ServicesBrowser } from "@/components/catalog/ServicesBrowser";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
+import { ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ErrorMessage } from "@/components/ui/ErrorMessage";
-import { formatPesos } from "@/lib/utils/format";
-import { SERVICE_LEVEL_LABELS } from "@/lib/validations";
+import { SECTION_ORDER_MAX } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { getUserAccess, INACTIVE_USER_MESSAGE } from "@/services/permissions";
 import { listSections } from "@/services/secciones";
-import { listServices, type Service } from "@/services/servicios";
+import { listServices } from "@/services/servicios";
+import { saveSectionAction, saveServiceAction } from "../catalogo/actions";
 import styles from "./page.module.css";
 
 export const metadata: Metadata = {
   title: "Servicios · Chacho Barber Cloud",
 };
 
-const COLUMNS: ReadonlyArray<DataTableColumn<Service>> = [
-  { key: "name", header: "Servicio", render: (s) => s.name },
-  { key: "level", header: "Nivel", render: (s) => (s.level ? SERVICE_LEVEL_LABELS[s.level] : "—") },
-  { key: "price", header: "Precio", render: (s) => formatPesos(s.price) },
-  { key: "duration", header: "Duración", render: (s) => `${s.durationMinutes} min` },
-  { key: "status", header: "Estado", render: (s) => (s.isActive ? "Activo" : "Inactivo") },
-];
-
-/** Catálogo por secciones, solo lectura, para todo el personal. Se modifica en /catalogo. */
+/**
+ * Catálogo por secciones para todo el personal. Administrador y encargado pueden
+ * dar de alta desde aquí; editar y desactivar se hace en /catalogo.
+ */
 export default async function ServiciosPage() {
   const user = await getCurrentUser();
   if (!user) {
@@ -33,64 +28,87 @@ export default async function ServiciosPage() {
   }
 
   const access = await getUserAccess(user.id);
+  const canView = access.ok && access.value.canViewServices;
+  const canManage = access.ok && access.value.canManageCatalog;
+  const [sections, services] = canView
+    ? await Promise.all([listSections(), listServices()])
+    : [null, null];
+
+  let content;
+  if (!access.ok) {
+    content = <Notice error={access.error.userMessage} />;
+  } else if (!access.value.canViewServices) {
+    content = (
+      <Notice
+        text={
+          access.value.isActive
+            ? "No tienes acceso al catálogo: tu usuario no tiene ningún rol asignado."
+            : INACTIVE_USER_MESSAGE
+        }
+      />
+    );
+  } else if (sections && !sections.ok) {
+    content = <Notice error={sections.error.userMessage} />;
+  } else if (services && !services.ok) {
+    content = <Notice error={services.error.userMessage} />;
+  } else if (sections?.ok && services?.ok) {
+    content = (
+      <>
+        <ServicesBrowser
+          sections={sections.value.map(({ id, name, isActive }) => ({ id, name, isActive }))}
+          services={services.value.map(
+            ({ id, name, level, price, durationMinutes, isActive, sectionId }) => ({
+              id,
+              name,
+              level,
+              price,
+              durationMinutes,
+              isActive,
+              sectionId,
+            }),
+          )}
+          manage={
+            canManage
+              ? {
+                  saveSectionAction,
+                  saveServiceAction,
+                  nextSectionOrder: Math.min(
+                    SECTION_ORDER_MAX,
+                    Math.max(0, ...sections.value.map((section) => section.sortOrder)) + 1,
+                  ),
+                }
+              : undefined
+          }
+        />
+        {canManage ? null : (
+          <p className={styles.hint}>
+            Los precios y servicios los cambian el administrador y el encargado.
+          </p>
+        )}
+      </>
+    );
+  }
 
   return (
     <main className={styles.main}>
       <PageHeader
         title="Servicios"
-        description="Catálogo de servicios y precios vigentes. Solo lectura."
+        description="Catálogo de servicios y precios vigentes."
+        actions={
+          canManage ? (
+            <ButtonLink href="/catalogo" variant="secondary">
+              Administrar catálogo
+            </ButtonLink>
+          ) : null
+        }
       />
-      <Card>
-        {!access.ok ? (
-          <ErrorMessage message={access.error.userMessage} />
-        ) : !access.value.canViewServices ? (
-          <p className={styles.text}>
-            {access.value.isActive
-              ? "No tienes acceso al catálogo: tu usuario no tiene ningún rol asignado."
-              : INACTIVE_USER_MESSAGE}
-          </p>
-        ) : (
-          <ServicesBySection canManage={access.value.canManageCatalog} />
-        )}
-      </Card>
+      {content}
     </main>
   );
 }
 
-async function ServicesBySection({ canManage }: { canManage: boolean }) {
-  const [sections, services] = await Promise.all([listSections(), listServices()]);
-  if (!sections.ok) return <ErrorMessage message={sections.error.userMessage} />;
-  if (!services.ok) return <ErrorMessage message={services.error.userMessage} />;
-
+function Notice({ text, error }: { text?: string; error?: string }) {
   return (
-    <div className={styles.sections}>
-      {sections.value.map((section) => (
-        <section key={section.id} aria-labelledby={`seccion-${section.id}`}>
-          <h2 id={`seccion-${section.id}`} className={styles.title}>
-            {section.name}
-            {section.isActive ? null : " (inactiva)"}
-          </h2>
-          <DataTable
-            caption={`Servicios de ${section.name}`}
-            columns={COLUMNS}
-            rows={services.value.filter((service) => service.sectionId === section.id)}
-            getRowKey={(s) => s.id}
-            emptyMessage="Todavía no hay servicios en esta sección."
-          />
-        </section>
-      ))}
-      {sections.value.length === 0 ? (
-        <p className={styles.text}>No hay secciones en el catálogo.</p>
-      ) : null}
-      <p className={styles.hint}>
-        {canManage ? (
-          <Link href="/catalogo" className={styles.link}>
-            Modificar el catálogo
-          </Link>
-        ) : (
-          "Los precios y servicios los cambian el administrador y el encargado."
-        )}
-      </p>
-    </div>
+    <Card>{error ? <ErrorMessage message={error} /> : <p className={styles.text}>{text}</p>}</Card>
   );
 }
