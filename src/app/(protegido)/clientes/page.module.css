@@ -7,17 +7,12 @@
   gap: var(--space-3);
 }
 
-.title {
-  margin: 0 0 var(--space-3);
-  font-size: var(--font-size-lg);
-}
-
 .text {
   margin: 0;
 }
 
 .hint {
-  margin: var(--space-2) 0 var(--space-3);
+  margin: var(--space-2) 0 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
 }
@@ -35,6 +30,17 @@
 
 .searchField {
   flex: 1 1 16rem;
+  max-width: 28rem;
+}
+
+/* Un nombre largo se corta con puntos suspensivos. */
+.name {
+  display: block;
+  max-width: 22rem;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .phone {
@@ -42,16 +48,6 @@
   white-space: nowrap;
 }
 
-.details {
-  min-width: 6rem;
-}
-
-.summary {
-  color: var(--color-primary);
-  cursor: pointer;
-}
-
-.editForm {
-  margin-top: var(--space-2);
-  min-width: 18rem;
+.nowrap {
+  white-space: nowrap;
 }

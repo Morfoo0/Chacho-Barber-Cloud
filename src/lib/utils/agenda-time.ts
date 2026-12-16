@@ -129,10 +129,15 @@ export function formatLongDate(iso: string): string {
   return LONG_DATE.format(new Date(iso));
 }
 
+/** Fecha corta para mostrar, p. ej. "14/12/2026". */
+export function formatShortDate(iso: string): string {
+  const [year, month, day] = toLocalDate(new Date(iso)).split("-");
+  return `${day}/${month}/${year}`;
+}
+
 /** Fecha corta y hora para mostrar, p. ej. "14/12/2026, 10:00 a.m.". */
 export function formatDateTime(iso: string): string {
-  const [year, month, day] = toLocalDate(new Date(iso)).split("-");
-  return `${day}/${month}/${year}, ${formatTime(iso)}`;
+  return `${formatShortDate(iso)}, ${formatTime(iso)}`;
 }
 
 /** Etiqueta de una hora de la cuadrícula a partir de minutos, p. ej. 570 → "09:30". */

@@ -8,11 +8,19 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { DialogButton } from "@/components/ui/DialogButton";
 import { ErrorMessage } from "@/components/ui/ErrorMessage";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { formatShortDate } from "@/lib/utils/agenda-time";
 import { formatPhone } from "@/lib/utils/format";
 import { CUSTOMER_SEARCH_MAX_LENGTH, parseCustomerSearch, splitFullName } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
-import { CUSTOMER_LIST_LIMIT, searchCustomers, type Customer } from "@/services/clientes";
+import {
+  CUSTOMER_LIST_LIMIT,
+  listLastVisits,
+  searchCustomers,
+  type Customer,
+} from "@/services/clientes";
 import { customerDenialReason, getUserAccess } from "@/services/permissions";
 import { createCustomerAction, updateCustomerAction } from "./actions";
 import styles from "./page.module.css";
@@ -41,99 +49,122 @@ export default async function ClientesPage({
   const query = typeof q === "string" ? q.slice(0, CUSTOMER_SEARCH_MAX_LENGTH) : "";
   const access = await getUserAccess(user.id);
 
-  const header = (
-    <PageHeader
-      title="Clientes"
-      description="Busca por nombre o por teléfono y registra clientes nuevos."
-    />
-  );
-
-  if (!access.ok) {
+  if (!access.ok || !access.value.canViewCustomers) {
     return (
       <main className={styles.main}>
-        {header}
+        <PageHeader title="Clientes" />
         <Card>
-          <ErrorMessage message={access.error.userMessage} />
+          {access.ok ? (
+            <p className={styles.text}>{customerDenialReason(access.value, "view")}</p>
+          ) : (
+            <ErrorMessage message={access.error.userMessage} />
+          )}
         </Card>
       </main>
     );
   }
 
-  if (!access.value.canViewCustomers) {
-    return (
-      <main className={styles.main}>
-        {header}
-        <Card>
-          <p className={styles.text}>{customerDenialReason(access.value, "view")}</p>
-        </Card>
-      </main>
-    );
-  }
-
-  const canCreate = access.value.canCreateCustomers;
-  const canEdit = access.value.canEditCustomers;
+  const { canCreateCustomers: canCreate, canEditCustomers: canEdit } = access.value;
   const search = parseCustomerSearch(query);
   const result = await searchCustomers(search);
+  // Si falla, la lista se muestra igual, sin la fecha.
+  const lastVisits = result.ok ? await listLastVisits(result.value.map((c) => c.id)) : null;
+
+  // Sin visita a la vista: qué significa depende de qué citas deja ver la base.
+  const noVisitLabel = access.value.canViewAllAppointments
+    ? "Sin visitas"
+    : access.value.isBarber
+      ? "Sin visitas contigo"
+      : "No disponible";
+  const lastVisitLabel = (customer: Customer): string => {
+    if (!lastVisits?.ok) return "No disponible";
+    const lastVisit = lastVisits.value.get(customer.id);
+    return lastVisit ? formatShortDate(lastVisit) : noVisitLabel;
+  };
 
   const columns: DataTableColumn<Customer>[] = [
-    { key: "name", header: "Nombre", render: (c) => c.fullName },
+    {
+      key: "name",
+      header: "Nombre",
+      render: (c) => (
+        // Si no cabe se corta; completo al pasar el cursor.
+        <span className={styles.name} title={c.fullName}>
+          {c.fullName}
+        </span>
+      ),
+    },
     {
       key: "phone",
       header: "Teléfono",
       render: (c) => <span className={styles.phone}>{formatPhone(c.phone)}</span>,
     },
-    { key: "notes", header: "Notas", render: (c) => c.notes ?? "—" },
+    {
+      key: "lastVisit",
+      header: "Última visita",
+      render: (c) => <span className={styles.nowrap}>{lastVisitLabel(c)}</span>,
+    },
+    {
+      key: "status",
+      header: "Estado",
+      // `customers` todavía no tiene columna de estado: hoy todos cuentan como activos.
+      render: () => <StatusBadge isActive />,
+    },
   ];
   if (canEdit) {
     columns.push({
       key: "edit",
-      header: "Editar",
+      header: "Acciones",
       render: (c) => (
-        <details className={styles.details}>
-          <summary className={styles.summary}>Editar</summary>
-          <div className={styles.editForm}>
-            <CustomerForm
-              action={updateCustomerAction}
-              customerId={c.id}
-              initialValues={{ ...splitFullName(c.fullName), phone: c.phone, notes: c.notes ?? "" }}
-              submitLabel="Guardar cambios"
-              pendingLabel="Guardando…"
-            />
-          </div>
-        </details>
+        <DialogButton
+          label="Editar"
+          ariaLabel={`Editar a ${c.fullName}`}
+          title="Editar cliente"
+          variant="secondary"
+        >
+          <CustomerForm
+            action={updateCustomerAction}
+            customerId={c.id}
+            initialValues={{ ...splitFullName(c.fullName), phone: c.phone, notes: c.notes ?? "" }}
+            submitLabel="Guardar cambios"
+            pendingLabel="Guardando…"
+          />
+        </DialogButton>
       ),
     });
   }
 
   return (
     <main className={styles.main}>
-      {header}
+      <PageHeader
+        title="Clientes"
+        actions={
+          canCreate ? (
+            <DialogButton label="Agregar cliente" title="Agregar cliente">
+              <CustomerForm
+                action={createCustomerAction}
+                submitLabel="Registrar cliente"
+                pendingLabel="Registrando…"
+              />
+            </DialogButton>
+          ) : null
+        }
+      />
 
-      {canCreate ? (
-        <Card>
-          <h2 className={styles.title}>Nuevo cliente</h2>
-          <CustomerForm
-            action={createCustomerAction}
-            submitLabel="Registrar cliente"
-            pendingLabel="Registrando…"
-          />
-        </Card>
-      ) : null}
-
-      <Card>
-        <h2 className={styles.title}>Buscar</h2>
-        <Form action="/clientes" className={styles.search}>
+      <div>
+        <Form action="/clientes" role="search" className={styles.search}>
           <FormField
             id="q"
             name="q"
             type="search"
-            label="Nombre o teléfono"
+            label="Buscar por nombre o teléfono"
             autoComplete="off"
             maxLength={CUSTOMER_SEARCH_MAX_LENGTH}
             defaultValue={query}
             className={styles.searchField}
           />
-          <Button type="submit">Buscar</Button>
+          <Button type="submit" variant="secondary">
+            Buscar
+          </Button>
           {query ? (
             <Link href="/clientes" className={styles.link}>
               Limpiar
@@ -143,36 +174,36 @@ export default async function ClientesPage({
         <p className={styles.hint}>
           Con solo números se busca por el inicio del teléfono; con letras, por parte del nombre.
         </p>
-
         {canEdit ? null : (
           <p className={styles.hint}>
             {customerDenialReason(access.value, canCreate ? "edit" : "create")}
           </p>
         )}
+      </div>
 
-        {result.ok ? (
-          <>
-            <DataTable
-              caption="Clientes"
-              columns={columns}
-              rows={result.value}
-              getRowKey={(c) => c.id}
-              emptyMessage={
-                search.kind === "all"
-                  ? "Todavía no hay clientes registrados."
-                  : "No se encontraron clientes con esa búsqueda."
-              }
-            />
-            {result.value.length === CUSTOMER_LIST_LIMIT ? (
-              <p className={styles.hint}>
-                Se muestran los primeros {CUSTOMER_LIST_LIMIT}. Escribe más para afinar la búsqueda.
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <ErrorMessage message={result.error.userMessage} />
-        )}
-      </Card>
+      {result.ok ? (
+        <>
+          <DataTable
+            hairline
+            caption="Clientes"
+            columns={columns}
+            rows={result.value}
+            getRowKey={(c) => c.id}
+            emptyMessage={
+              search.kind === "all"
+                ? "Todavía no hay clientes registrados."
+                : "No se encontraron clientes con esa búsqueda."
+            }
+          />
+          {result.value.length === CUSTOMER_LIST_LIMIT ? (
+            <p className={styles.hint}>
+              Se muestran los primeros {CUSTOMER_LIST_LIMIT}. Escribe más para afinar la búsqueda.
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <ErrorMessage message={result.error.userMessage} />
+      )}
     </main>
   );
 }

@@ -31,6 +31,12 @@
   vertical-align: top;
 }
 
+.hairline .th,
+.hairline .td {
+  border-bottom-width: 0.5px;
+  vertical-align: middle;
+}
+
 .empty {
   margin: 0;
   color: var(--color-text-muted);
