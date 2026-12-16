@@ -13,6 +13,10 @@ import { createAppError, toAppError, type AppError } from "@/lib/utils/errors";
 /** Mensaje único para credenciales inválidas: no revela si el correo existe. */
 export const INVALID_CREDENTIALS_MESSAGE = "Correo o contraseña incorrectos.";
 
+/** Perfil desactivado (0018). permissions.ts lo reutiliza como INACTIVE_USER_MESSAGE. */
+export const INACTIVE_ACCOUNT_MESSAGE =
+  "Tu usuario está desactivado. Pide al administrador que lo reactive.";
+
 const TOO_MANY_ATTEMPTS_MESSAGE =
   "Demasiados intentos de inicio de sesión. Espera unos minutos e inténtalo de nuevo.";
 
@@ -28,8 +32,25 @@ export interface CurrentUser {
 export async function signInWithEmail(email: string, password: string): Promise<AppError | null> {
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (!error) return null;
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (!error) {
+      // Un usuario desactivado (0018) no entra: se cierra la sesión recién creada.
+      // Solo se llega aquí con la contraseña correcta, así que no revela cuentas.
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("is_active")
+        .eq("id", data.user.id)
+        .maybeSingle();
+      if (profile?.is_active === false) {
+        await supabase.auth.signOut({ scope: "local" });
+        return createAppError(
+          "FORBIDDEN",
+          "Inicio de sesión de un perfil inactivo",
+          INACTIVE_ACCOUNT_MESSAGE,
+        );
+      }
+      return null;
+    }
 
     const appError = toAppError(error);
     // Solo el detalle técnico va al log del servidor (sin correo ni contraseña).

@@ -106,7 +106,8 @@ insert into public.barbers (id, profile_id, display_name, commission_rate) value
 on conflict do nothing;
 
 -- La sección "Cortes" la crea la migración 0017, y los dos servicios reales, la
--- 0014 (0015 les pone su duración), con estos mismos ids. Se repiten aquí para
+-- 0014 (0015 les pone su duración), con estos mismos ids. Regla vigente:
+-- Corte grande 40 minutos y Corte mediano 20. Se repiten aquí para
 -- que el seed sea autosuficiente; con las migraciones aplicadas, estos insert no
 -- hacen nada. section_id y duration_minutes son obligatorios aunque la fila ya
 -- exista (PostgreSQL revisa NOT NULL antes que el conflicto), y el conflicto es
@@ -118,7 +119,7 @@ on conflict (id) do nothing;
 
 insert into public.services (id, name, price, level, duration_minutes, section_id) values
   ('30000000-0000-4000-8000-000000000001', 'Corte grande',  170, 'large', 40, '31000000-0000-4000-8000-000000000001'),
-  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium', 40, '31000000-0000-4000-8000-000000000001')
+  ('30000000-0000-4000-8000-000000000002', 'Corte mediano', 100, 'medium', 20, '31000000-0000-4000-8000-000000000001')
 on conflict (id) do nothing;
 
 insert into public.products (id, name, sale_price) values

@@ -53,3 +53,14 @@ export {
   type ServiceLevel,
 } from "./service";
 export { invalid, valid, type ValidationResult } from "./types";
+export {
+  BARBER_DISPLAY_NAME_MAX_LENGTH,
+  isUserRoleCode,
+  USER_ROLE_CODES,
+  USER_ROLE_LABELS,
+  USER_SEARCH_MAX_LENGTH,
+  validateUserRolesInput,
+  type UserRoleCode,
+  type UserRolesFieldErrors,
+  type UserRolesInput,
+} from "./user";

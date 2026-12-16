@@ -101,7 +101,7 @@ No hay registro público: las cuentas las crea un administrador desde el panel d
 3. Escribe un correo y una contraseña de prueba (por ejemplo `cajera.prueba@example.com`) y marca **Auto Confirm User**, para que pueda entrar sin confirmar el correo.
 4. Clic en **Create user**.
 
-Si la migración `0012_perfil_automatico.sql` ya está aplicada, al crear el usuario se crea también su fila en `profiles` (con el nombre de `full_name` en los metadatos o, si no hay, la parte del correo antes de la `@`). Los **roles no se asignan solos** y todavía no hay pantalla de administración (P30). Asígnalos desde el **SQL Editor** del proyecto de prueba (cambia el correo y el rol: `barber`, `cashier` o `admin`):
+Si la migración `0012_perfil_automatico.sql` ya está aplicada, al crear el usuario se crea también su fila en `profiles` (con el nombre de `full_name` en los metadatos o, si no hay, la parte del correo antes de la `@`). Los **roles no se asignan solos**: el administrador los asigna en **Usuarios** (`/usuarios`, migración 0018). El primer administrador se asigna una sola vez con `supabase/scripts/asignar_roles_carlos.sql` en el SQL Editor. Para un proyecto de prueba sin 0018 también puedes asignarlos así (cambia el correo y el rol: `barber`, `cashier` o `admin`):
 
 ```sql
 insert into public.profile_roles (profile_id, role_id)
