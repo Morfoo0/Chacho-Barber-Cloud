@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { INACTIVE_ACCOUNT_MESSAGE } from "@/services/auth";
 import { toAppError, type AppError } from "@/lib/utils/errors";
 
 /**
@@ -7,7 +8,7 @@ import { toAppError, type AppError } from "@/lib/utils/errors";
  *
  * IMPORTANTE: esto es solo una capa de experiencia (ocultar botones). La
  * barrera real está en la base de datos (RLS, privilegios y triggers de las
- * migraciones 0013 a 0017): aunque alguien llame a la API directamente, las
+ * migraciones 0013 a 0018): aunque alguien llame a la API directamente, las
  * mismas reglas se cumplen. Ver docs/seguridad.md.
  *
  * Las consultas usan el cliente con la clave publicable y la sesión del
@@ -27,7 +28,7 @@ export const ROLE_LABELS: Readonly<Record<RoleCode, string>> = {
 export interface UserAccess {
   /** Perfil activo. Si no lo está, la base ignora sus roles y aquí todo es falso. */
   isActive: boolean;
-  /** Roles asignados, aunque el perfil esté inactivo. */
+  /** Roles activos asignados, aunque el perfil esté inactivo. */
   roles: RoleCode[];
   /** Rol barber y ficha de barbero activa (como lo exige la base). */
   isBarber: boolean;
@@ -62,10 +63,11 @@ export interface UserAccess {
   canViewServices: boolean;
   /** Crear, editar y desactivar secciones, servicios y motivos de cancelación: administrador o encargado (0017). */
   canManageCatalog: boolean;
+  /** Ver usuarios, asignar roles y desactivar o reactivar usuarios: solo administrador (0018). */
+  canManageUsers: boolean;
 }
 
-export const INACTIVE_USER_MESSAGE =
-  "Tu usuario está desactivado. Pide al administrador que lo reactive.";
+export const INACTIVE_USER_MESSAGE = INACTIVE_ACCOUNT_MESSAGE;
 
 /**
  * Por qué no puede ver, registrar o editar clientes, en palabras del usuario. La base
@@ -104,6 +106,7 @@ const MODULES: ReadonlyArray<AppModule & { allowed: (access: UserAccess) => bool
   { href: "/clientes", label: "Clientes", allowed: (a) => a.canViewCustomers },
   { href: "/servicios", label: "Servicios", allowed: (a) => a.canViewServices },
   { href: "/catalogo", label: "Catálogo", allowed: (a) => a.canManageCatalog },
+  { href: "/usuarios", label: "Usuarios", allowed: (a) => a.canManageUsers },
 ];
 
 /** Módulos que la persona puede abrir, en el orden del menú. Solo experiencia. */
@@ -135,7 +138,8 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
     const [profile, roles, profileRoles, barber, openShift] = await Promise.all([
       supabase.from("profiles").select("is_active").eq("id", userId).limit(1),
       supabase.from("roles").select("id, code"),
-      supabase.from("profile_roles").select("role_id").eq("profile_id", userId),
+      // "*" y no "role_id, is_active": así funciona con o sin la columna is_active (0018).
+      supabase.from("profile_roles").select("*").eq("profile_id", userId),
       supabase.from("barbers").select("id").eq("profile_id", userId).eq("is_active", true).limit(1),
       supabase
         .from("cash_shifts")
@@ -154,7 +158,9 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
     }
 
     const codeById = new Map(rowsOf(roles.data).map((row) => [row.id, row.code]));
+    // Un rol quitado queda inactivo (0018); la base ya no lo cuenta.
     const userRoles = rowsOf(profileRoles.data)
+      .filter((row) => row.is_active !== false)
       .map((row) => codeById.get(row.role_id))
       .filter(isRoleCode);
 
@@ -193,6 +199,7 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
         canEditCustomers: isCashierOnShift || isAdmin,
         canViewServices: isActive && userRoles.length > 0,
         canManageCatalog: isAdmin || isManager,
+        canManageUsers: isAdmin,
       },
     };
   } catch (error) {

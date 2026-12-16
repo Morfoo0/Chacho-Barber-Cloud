@@ -7,6 +7,9 @@ import { getSupabaseEnv } from "@/lib/supabase/env";
  *   1. Refresca la sesión de Supabase y reescribe las cookies si cambiaron.
  *   2. Redirige a /login cualquier ruta protegida sin sesión válida.
  *   3. Redirige a /agenda a quien ya tiene sesión y abre /login.
+ *   4. Si el perfil está desactivado (0018), cierra su sesión y lo manda a
+ *      /login: un usuario inactivo no puede seguir dentro. La base, además, ya
+ *      le niega todo (has_role ignora los perfiles inactivos).
  *
  * Es la primera barrera, no la única: las páginas protegidas vuelven a
  * verificar la sesión en el servidor (src/app/(protegido)/layout.tsx).
@@ -56,17 +59,40 @@ export async function proxy(request: NextRequest) {
   if (!hasSession && !isPublicPath(pathname)) {
     return redirectKeepingCookies(request, response, "/login");
   }
+  if (data?.claims && (pathname === "/login" || !isPublicPath(pathname))) {
+    const { data: profile, error } = await supabase
+      .from("profiles")
+      .select("is_active")
+      .eq("id", data.claims.sub)
+      .maybeSingle();
+    if (error) {
+      // Sin respuesta no se bloquea a nadie: la base sigue negando todo a un inactivo.
+      console.error(`[proxy] No se pudo revisar el perfil: ${error.code} ${error.message}`);
+    } else if (profile?.is_active === false) {
+      // signOut borra las cookies con setAll (reasigna `response`).
+      await supabase.auth.signOut({ scope: "local" });
+      return redirectKeepingCookies(request, response, "/login", INACTIVE_LOGIN_SEARCH);
+    }
+  }
   if (hasSession && pathname === "/login") {
     return redirectKeepingCookies(request, response, "/agenda");
   }
   return response;
 }
 
+/** Aviso que muestra /login cuando el proxy cerró la sesión de un usuario inactivo. */
+const INACTIVE_LOGIN_SEARCH = "?motivo=inactivo";
+
 /** Redirige conservando las cookies (y cabeceras anticaché) que haya escrito Supabase. */
-function redirectKeepingCookies(request: NextRequest, from: NextResponse, pathname: string) {
+function redirectKeepingCookies(
+  request: NextRequest,
+  from: NextResponse,
+  pathname: string,
+  search = "",
+) {
   const target = request.nextUrl.clone();
   target.pathname = pathname;
-  target.search = "";
+  target.search = search;
   const redirect = NextResponse.redirect(target);
   for (const cookie of from.cookies.getAll()) {
     redirect.cookies.set(cookie);

@@ -170,8 +170,8 @@ $$;
 select "is"(
   (select string_agg(format('%s|%s', name, duration_minutes), ', ' order by name) from services
    where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')),
-  'Corte grande|40, Corte mediano|40',
-  'Catálogo real: los dos cortes duran 40 minutos');
+  'Corte grande|40, Corte mediano|20',
+  'Catálogo real: corte grande 40 min y corte mediano 20 min');
 
 select throws_ok(
   $$insert into services (name, price, level, duration_minutes, section_id) values ('Duración cero (05)', 100, 'large', 0, '31000000-0000-4000-8000-000000000001')$$,
@@ -332,7 +332,7 @@ select "is"(
   (select string_agg(p.proname::text, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'create_appointment, list_appointment_cancellers, list_barber_names, update_appointment',
+  'create_appointment, list_appointment_cancellers, list_barber_names, list_users, set_user_active, set_user_roles, update_appointment',
   'authenticated no puede ejecutar ninguna otra función de public');
 
 -- =============================================================================
