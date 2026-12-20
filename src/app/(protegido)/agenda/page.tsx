@@ -9,6 +9,7 @@ import {
   type AppointmentServiceOption,
 } from "@/components/agenda/AppointmentForm";
 import { CopyWhatsAppButton } from "@/components/agenda/CopyWhatsAppButton";
+import { ChargeForm } from "@/components/cash/ChargeForm";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { Button } from "@/components/ui/Button";
@@ -33,6 +34,7 @@ import { buildAppointmentMessage } from "@/lib/utils/whatsapp";
 import { APPOINTMENT_STATUS_LABELS, type CancellationReasonOption } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
 import { listBarbers } from "@/services/barberos";
+import { getAppointmentDiscount, getCardFee, type AppointmentDiscount } from "@/services/caja";
 import { listAppointments, listCancellerNames } from "@/services/citas";
 import { listCancellationReasons } from "@/services/motivos";
 import {
@@ -45,7 +47,9 @@ import { listServices, type Service } from "@/services/servicios";
 import type { Appointment, Barber } from "@/types/agenda";
 import { createCustomerAction } from "../clientes/actions";
 import {
+  authorizeDiscountAction,
   changeStatusAction,
+  chargeAppointmentAction,
   createAppointmentAction,
   createWalkInAction,
   searchCustomersAction,
@@ -109,7 +113,11 @@ export default async function AgendaPage({
             <p className={styles.text}>{INACTIVE_USER_MESSAGE}</p>
           ) : modules.length > 0 ? (
             <>
-              <p className={styles.text}>No tienes acceso a la agenda. Puedes entrar a:</p>
+              <p className={styles.text}>
+                {access.value.isCashier
+                  ? "La agenda se abre cuando hay un turno de caja abierto en la tienda. Puedes entrar a:"
+                  : "No tienes acceso a la agenda. Puedes entrar a:"}
+              </p>
               <ul className={styles.modules}>
                 {modules.map((module) => (
                   <li key={module.href}>
@@ -163,6 +171,10 @@ export default async function AgendaPage({
   const cancelledByLabel = (appointment: Appointment): string =>
     (cancellers.ok && cancellers.value.get(appointment.id)) || "No disponible";
   const selected = appointments.value.find((a) => a.id === cita) ?? null;
+  const charge =
+    selected?.status === "completed" && access.value.canChargeAppointments
+      ? await loadChargeData(selected.id)
+      : null;
 
   // Un barbero inactivo solo aparece si tiene citas ese día.
   const columns = barbers.value.filter((barber) =>
@@ -313,6 +325,7 @@ export default async function AgendaPage({
           access={access.value}
           userId={user.id}
           cancelledByLabel={cancelledByLabel}
+          charge={charge}
         />
       ) : cita ? (
         <Card>
@@ -331,6 +344,21 @@ export default async function AgendaPage({
       </Card>
     </main>
   );
+}
+
+/** Datos para cobrar: cargo por tarjeta vigente y descuento autorizado (0019). */
+type ChargeData =
+  | { ok: true; cardFee: number; discount: AppointmentDiscount | null }
+  | { ok: false; error: string };
+
+async function loadChargeData(appointmentId: string): Promise<ChargeData> {
+  const [cardFee, discount] = await Promise.all([
+    getCardFee(),
+    getAppointmentDiscount(appointmentId),
+  ]);
+  if (!cardFee.ok) return { ok: false, error: cardFee.error.userMessage };
+  if (!discount.ok) return { ok: false, error: discount.error.userMessage };
+  return { ok: true, cardFee: cardFee.value, discount: discount.value };
 }
 
 function barberName(barbers: ReadonlyArray<Barber>, id: string): string {
@@ -394,6 +422,7 @@ function AppointmentDetail({
   access,
   userId,
   cancelledByLabel,
+  charge,
 }: {
   date: string;
   appointment: Appointment;
@@ -404,6 +433,8 @@ function AppointmentDetail({
   access: UserAccess;
   userId: string;
   cancelledByLabel: (appointment: Appointment) => string;
+  /** Solo si la cita está terminada y quien la ve puede cobrar. */
+  charge: ChargeData | null;
 }) {
   const { status } = appointment;
   const canModify = access.canModifyAppointments;
@@ -481,6 +512,31 @@ function AppointmentDetail({
           canCancel={canCancel}
           reasons={reasons}
         />
+
+        {charge && !charge.ok ? <ErrorMessage message={charge.error} /> : null}
+        {charge?.ok ? (
+          <div>
+            <DialogButton
+              // Se cierra al quedar cobrada (cambia el estado).
+              key={`${appointment.id}-${status}`}
+              label="Cobrar"
+              ariaLabel={`Cobrar la cita de ${appointment.customerName ?? "cliente sin nombre"} (${formatPesos(total)})`}
+              title="Cobrar cita"
+            >
+              <ChargeForm
+                appointmentId={appointment.id}
+                serviceNames={appointment.services.map((s) => s.name).join(" + ") || "—"}
+                barberName={barberName(barbers, appointment.barberId)}
+                price={total}
+                discount={charge.discount}
+                cardFee={charge.cardFee}
+                canAuthorizeDiscount={access.canAuthorizeDiscounts}
+                action={chargeAppointmentAction}
+                discountAction={authorizeDiscountAction}
+              />
+            </DialogButton>
+          </div>
+        ) : null}
 
         {status === "scheduled" ? (
           <CopyWhatsAppButton

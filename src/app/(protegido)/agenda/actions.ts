@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { AppointmentActionState } from "@/components/agenda/AppointmentActions";
 import type { AppointmentFormState } from "@/components/agenda/AppointmentForm";
+import type { ChargeFormState, DiscountFormState } from "@/components/cash/ChargeForm";
 import type { CustomerSearchResult } from "@/components/agenda/CustomerPicker";
 import { currentInstant, isLocalDate, toLocalDate } from "@/lib/utils/agenda-time";
 import { DEFAULT_USER_MESSAGES, type Result } from "@/lib/utils/errors";
@@ -13,13 +14,17 @@ import {
   parseCustomerSearch,
   validateAppointmentInput,
   validateCancellation,
+  validateChargeInput,
+  validateDiscountInput,
   type AppointmentInput,
   type AppointmentRules,
 } from "@/lib/validations";
 import { getCurrentUser } from "@/services/auth";
+import { authorizeDiscount, chargeAppointment, getAppointmentDiscount } from "@/services/caja";
 import {
   changeAppointmentStatus,
   createAppointment,
+  getAppointmentPrice,
   updateAppointment,
   type AppointmentChange,
 } from "@/services/citas";
@@ -133,6 +138,81 @@ export async function changeStatusAction(
 
   const result = await changeAppointmentStatus(id, change);
   if (!result.ok) return fail(result.error.userMessage);
+
+  revalidatePath("/agenda");
+  return { error: null, fieldErrors: {} };
+}
+
+/**
+ * Cobra una cita terminada (una forma de pago, o dos si es mixto). Lo que se
+ * debe se recalcula aquí con el descuento guardado, y la base vuelve a revisar
+ * todo: precio, descuento, cargo por tarjeta, comisión y quién cobra (0019).
+ */
+export async function chargeAppointmentAction(
+  _prevState: ChargeFormState,
+  formData: FormData,
+): Promise<ChargeFormState> {
+  if (!(await getCurrentUser())) {
+    return { error: DEFAULT_USER_MESSAGES.UNAUTHORIZED, fieldErrors: {} };
+  }
+  const id = readText(formData, "id");
+  if (!isUuid(id)) return { error: DEFAULT_USER_MESSAGES.VALIDATION, fieldErrors: {} };
+
+  const [price, discount] = await Promise.all([
+    getAppointmentPrice(id),
+    getAppointmentDiscount(id),
+  ]);
+  if (!price.ok) return { error: price.error.userMessage, fieldErrors: {} };
+  if (!discount.ok) return { error: discount.error.userMessage, fieldErrors: {} };
+
+  const checked = validateChargeInput(
+    {
+      appointmentId: id,
+      mode: readText(formData, "mode"),
+      method1: readText(formData, "method1"),
+      amount1: readText(formData, "amount1"),
+      tip1: readText(formData, "tip1"),
+      cardFeeMethod1: readText(formData, "cardFeeMethod1"),
+      voucher1: readText(formData, "voucher1"),
+      method2: readText(formData, "method2"),
+      tip2: readText(formData, "tip2"),
+      cardFeeMethod2: readText(formData, "cardFeeMethod2"),
+      voucher2: readText(formData, "voucher2"),
+    },
+    price.value - (discount.value?.amount ?? 0),
+  );
+  if (!checked.ok) return { error: null, fieldErrors: checked.fieldErrors };
+
+  const result = await chargeAppointment(checked.value);
+  if (!result.ok) return { error: result.error.userMessage, fieldErrors: {} };
+
+  revalidatePath("/agenda");
+  revalidatePath("/caja");
+  return { error: null, fieldErrors: {} };
+}
+
+/** Registra el descuento de una cita. La base solo lo acepta del administrador (0019). */
+export async function authorizeDiscountAction(
+  _prevState: DiscountFormState,
+  formData: FormData,
+): Promise<DiscountFormState> {
+  if (!(await getCurrentUser())) {
+    return { error: DEFAULT_USER_MESSAGES.UNAUTHORIZED, fieldErrors: {} };
+  }
+  const id = readText(formData, "id");
+  if (!isUuid(id)) return { error: DEFAULT_USER_MESSAGES.VALIDATION, fieldErrors: {} };
+
+  const price = await getAppointmentPrice(id);
+  if (!price.ok) return { error: price.error.userMessage, fieldErrors: {} };
+
+  const checked = validateDiscountInput(
+    { amount: readText(formData, "amount"), reason: readText(formData, "reason") },
+    price.value,
+  );
+  if (!checked.ok) return { error: null, fieldErrors: checked.fieldErrors };
+
+  const result = await authorizeDiscount(id, checked.value);
+  if (!result.ok) return { error: result.error.userMessage, fieldErrors: {} };
 
   revalidatePath("/agenda");
   return { error: null, fieldErrors: {} };

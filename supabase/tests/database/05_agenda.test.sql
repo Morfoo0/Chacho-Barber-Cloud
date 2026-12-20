@@ -22,11 +22,15 @@
 -- carga 0014. Todo se deshace con ROLLBACK.
 -- Ejecutar con:  supabase test db
 -- En el SQL Editor: supabase/scripts/sql_editor_pruebas.sql (mismas pruebas).
+--
+-- "Cajero en turno" (desde 0019): cualquier cajero activo mientras el turno de
+-- la tienda está abierto, lo haya abierto él u otro. Las pruebas de "cajero sin
+-- turno" cierran antes el turno de la tienda (en su preparar).
 -- =============================================================================
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(159);
+select plan(160);
 
 -- -----------------------------------------------------------------------------
 -- Datos de la prueba (como postgres)
@@ -332,7 +336,7 @@ select "is"(
   (select string_agg(p.proname::text, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'create_appointment, list_appointment_cancellers, list_barber_names, list_users, set_user_active, set_user_roles, update_appointment',
+  'abrir_turno, autorizar_descuento, cerrar_turno, cobrar_cita, create_appointment, list_appointment_cancellers, list_barber_names, list_users, resumen_turno, set_user_active, set_user_roles, update_appointment',
   'authenticated no puede ejecutar ninguna otra función de public');
 
 -- =============================================================================
@@ -363,7 +367,7 @@ select throws_ok($$select * from public.list_barber_names()$$,
 reset role;
 
 -- =============================================================================
--- E. Con sesión, por rol (108 pruebas)
+-- E. Con sesión, por rol (109 pruebas)
 -- =============================================================================
 select pg_temp.probar(
   c.descripcion,
@@ -403,9 +407,9 @@ from (values
   (5, 'admin', 'Administrador crea una cita: permitido',
    $q$select public.create_appointment('c2000000-0000-4000-8000-000000000003', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-09 10:00-07', null)$q$,
    'ok', null, null),
-  (6, 'cajera2', 'Cajero SIN turno crea una cita: rechazado',
+  (6, 'cajera2', 'Cajero sin turno abierto en la tienda crea una cita: rechazado',
    $q$select public.create_appointment('c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-09 10:00-07', null)$q$,
-   '42501', null, null),
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (7, 'sinrol', 'Usuario sin rol crea una cita: rechazado',
    $q$select public.create_appointment('c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-09 10:00-07', null)$q$,
    '42501', null, null),
@@ -486,9 +490,9 @@ from (values
   (27, 'admin', 'Administrador ve a los barberos (columnas de la agenda)',
    $q$select * from barbers where id = 'c2000000-0000-4000-8000-000000000002'$q$,
    'ok', null, null),
-  (28, 'cajera2', 'Cajero SIN turno no ve ninguna cita',
+  (28, 'cajera2', 'Cajero sin turno abierto en la tienda no ve ninguna cita',
    $q$select * from appointments$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (29, 'sinrol', 'Usuario sin rol no ve ninguna cita',
    $q$select * from appointments$q$,
    '0 filas', null, null),
@@ -542,9 +546,9 @@ from (values
   (42, 'dueno', 'Dueño (admin y barbero) modifica la cita de otro barbero: permitido',
    $q$select public.update_appointment('c8000000-0000-4000-8000-000000000002', 'c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-07 16:00-07', null)$q$,
    'ok', null, null),
-  (43, 'cajera2', 'Cajero SIN turno modifica una cita: rechazado',
+  (43, 'cajera2', 'Cajero sin turno abierto en la tienda modifica una cita: rechazado',
    $q$select public.update_appointment('c8000000-0000-4000-8000-000000000001', 'c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', null, null)$q$,
-   '42501', null, null),
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (44, 'sinrol', 'Usuario sin rol modifica una cita: rechazado',
    $q$select public.update_appointment('c8000000-0000-4000-8000-000000000001', 'c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', null, null)$q$,
    '42501', null, null),
@@ -671,9 +675,9 @@ from (values
   (76, 'barbero1', 'Barbero lee su propia ficha de barbero: permitido',
    $q$select * from barbers where id = 'c2000000-0000-4000-8000-000000000002'$q$,
    'ok', null, null),
-  (77, 'cajera2', 'Cajero SIN turno pide quién canceló: rechazado',
+  (77, 'cajera2', 'Cajero sin turno abierto en la tienda pide quién canceló: rechazado',
    $q$select * from public.list_appointment_cancellers(array['c8000000-0000-4000-8000-000000000006']::uuid[])$q$,
-   '42501', null, null),
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (78, 'sinrol', 'Usuario sin rol pide quién canceló: rechazado',
    $q$select * from public.list_appointment_cancellers(array['c8000000-0000-4000-8000-000000000006']::uuid[])$q$,
    '42501', null, null),
@@ -719,9 +723,9 @@ from (values
   (89, 'cajera1', 'Regresar una cita en curso a programada: rechazado',
    $q$update appointments set status = 'scheduled' where id = 'c8000000-0000-4000-8000-000000000004'$q$,
    '23514', null, null),
-  (90, 'cajera2', 'Cajero SIN turno inicia una cita: rechazado',
+  (90, 'cajera2', 'Cajero sin turno abierto en la tienda inicia una cita: rechazado',
    $q$update appointments set status = 'in_progress' where id = 'c8000000-0000-4000-8000-000000000001'$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   -- ---------------------------------------------------------------------------
   -- Motivos de cancelación (0017)
   -- ---------------------------------------------------------------------------
@@ -783,7 +787,10 @@ from (values
    $q$select 1 from appointments a join cancellation_reasons r on r.id = a.cancellation_reason_id where a.id = 'c8000000-0000-4000-8000-000000000001' and r.name = 'Motivo de prueba (05)'$q$,
    'ok', $q$update appointments set status = 'cancelled', cancelled_at = now(), cancelled_by = 'c1000000-0000-4000-8000-000000000002', cancellation_reason_id = 'c3200000-0000-4000-8000-000000000001' where id = 'c8000000-0000-4000-8000-000000000001';
       update cancellation_reasons set is_active = false where id = 'c3200000-0000-4000-8000-000000000001'$q$,
-   $q$update appointments set notes = 'La base sí puede corregirla' where id = 'c8000000-0000-4000-8000-000000000001' returning true$q$)
+   $q$update appointments set notes = 'La base sí puede corregirla' where id = 'c8000000-0000-4000-8000-000000000001' returning true$q$),
+  (109, 'cajera2', 'Cajero que no abrió el turno ve las citas de todos los barberos con el turno de la tienda abierto (0019)',
+   $q$select * from appointments where id = 'c8000000-0000-4000-8000-000000000001'$q$,
+   'ok', null, null)
 ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
 order by c.n;
 -- @cuerpo-fin 05_agenda

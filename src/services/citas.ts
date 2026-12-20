@@ -259,3 +259,31 @@ export async function changeAppointmentStatus(
     return failure("Error inesperado al cambiar el estado", error);
   }
 }
+
+/**
+ * Precio de una cita: suma de lo informado al cliente (appointment_services).
+ * NOT_FOUND si no existe o RLS no deja verla. La base recalcula el precio al cobrar.
+ */
+export async function getAppointmentPrice(id: string): Promise<Result<number>> {
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("appointment_services")
+      .select("quoted_price")
+      .eq("appointment_id", id);
+    if (error) return failure("No se pudo leer el precio de la cita", error);
+    const rows: unknown[] = Array.isArray(data) ? data : [];
+    if (rows.length === 0) {
+      return failure("Cita sin servicios visibles", `sin servicios para ${id}`, {
+        UNKNOWN: "La cita ya no existe o no tienes acceso a ella.",
+      });
+    }
+    const price = rows.reduce<number>(
+      (sum, row) => sum + (isRecord(row) ? Number(row.quoted_price) || 0 : 0),
+      0,
+    );
+    return { ok: true, value: price };
+  } catch (error) {
+    return failure("Error inesperado al leer el precio de la cita", error);
+  }
+}

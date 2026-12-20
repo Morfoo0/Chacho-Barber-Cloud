@@ -1,0 +1,28 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.field {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.difference {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/* Colores de estado sobre fondo blanco: éxito 5.7:1 y peligro 6.6:1 (AA). */
+.even {
+  color: var(--color-success);
+  font-weight: var(--font-weight-medium);
+}
+
+.off {
+  color: var(--color-danger);
+  font-weight: var(--font-weight-medium);
+}

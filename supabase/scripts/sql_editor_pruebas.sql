@@ -7,10 +7,14 @@
 -- eso se deshace al final.
 --
 -- Contiene las mismas pruebas que supabase/tests/database/01_rls_sin_sesion.test.sql
--- (278), 02_negocio.test.sql (21), 03_permisos.test.sql (128),
--- 04_clientes_servicios.test.sql (52), 05_agenda.test.sql (159),
--- 06_catalogo.test.sql (154) y 07_usuarios.test.sql (78): 870 en total.
--- Requiere las migraciones 0001 a 0018 aplicadas.
+-- (305), 02_negocio.test.sql (21), 03_permisos.test.sql (135),
+-- 04_clientes_servicios.test.sql (53), 05_agenda.test.sql (160),
+-- 06_catalogo.test.sql (157), 07_usuarios.test.sql (78) y 08_cobro.test.sql (84):
+-- 993 en total.
+-- Requiere las migraciones 0001 a 0020 aplicadas.
+-- "Cajero en turno" (0019): cualquier cajero activo mientras el turno de la
+-- tienda está abierto. Las pruebas de "cajero sin turno" cierran antes el turno
+-- de la tienda (en su preparar).
 --
 -- Por qué todo va dentro de un solo bloque DO:
 --   El SQL Editor puede ejecutar cada sentencia en su propia transacción. Así,
@@ -22,7 +26,7 @@
 --   temporales.
 --
 -- Cómo leer el resultado:
---   * Si las 870 pruebas pasan, la última fila dice "OK: ...".
+--   * Si las 993 pruebas pasan, la última fila dice "OK: ...".
 --   * Si alguna falla, el bloque termina con un error que lista las pruebas
 --     fallidas, y no se llega a la fila "OK".
 -- =============================================================================
@@ -32,11 +36,12 @@ begin;
 
 do $pruebas$
 declare
-  -- Las 31 tablas del modelo (orden alfabético).
+  -- Las 34 tablas del modelo (orden alfabético).
   v_tablas text[] := array[
+      'appointment_discounts', 'appointment_payments',
       'appointment_services', 'appointments', 'audit_logs', 'barber_deductions',
       'barber_pending_balances', 'barber_settlements', 'barbers', 'cancellation_reasons',
-      'cash_movements', 'cash_shifts', 'cashier_pay_rates', 'cashier_payments', 'commissions',
+      'cash_movements', 'cash_settings', 'cash_shifts', 'cashier_pay_rates', 'cashier_payments', 'commissions',
       'customers', 'daily_closings', 'inventory_movements', 'products',
       'profile_roles', 'profiles', 'purchase_items', 'purchases',
       'roles', 'sale_discounts', 'sale_items', 'sale_payments',
@@ -55,18 +60,18 @@ begin
   -- Sub-bloque: todo lo que pase aquí se deshace al final (ver EXCEPTION).
   begin
     set local search_path = public, extensions;
-    perform plan(870);
+    perform plan(993);
 
     -- =========================================================================
     -- 01 · RLS: sin sesión (anon) no se puede leer ni escribir ninguna tabla;
-    --      con sesión (authenticated), solo los privilegios de 0013 a 0017 (278 pruebas)
+    --      con sesión (authenticated), solo los privilegios de 0013 a 0019 (305 pruebas)
     -- =========================================================================
     v_res := v_res || "is"(
       (select array_agg(c.relname::text order by c.relname)
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public' and c.relkind = 'r'),
       v_tablas,
-      'public tiene exactamente las 31 tablas del modelo');
+      'public tiene exactamente las 34 tablas del modelo');
 
     foreach t in array v_tablas loop
       v_res := v_res || ok(
@@ -94,10 +99,12 @@ begin
                                 'anon no puede ejecutar has_role()');
     reset role;
 
-    -- 4. Con sesión (authenticated), 120 pruebas.
+    -- 4. Con sesión (authenticated), 132 pruebas.
     --    Matriz de privilegios esperada (migraciones 0013 y 0014). 'update(...)' = UPDATE
     --    solo de esas columnas. Vacío = ningún privilegio.
     perform set_config('cbc.privilegios', $${
+      "appointment_discounts":   "select",
+      "appointment_payments":    "select",
       "appointment_services":    "select,insert,update,delete",
       "appointments":            "select,insert,update(barber_id cancellation_note cancellation_reason_id customer_id ends_at notes scheduled_at status)",
       "audit_logs":              "",
@@ -107,7 +114,8 @@ begin
       "barbers":                 "select",
       "cancellation_reasons":    "select,insert(code is_active name sort_order),update(is_active name sort_order)",
       "cash_movements":          "select,insert",
-      "cash_shifts":             "select,insert,update(closed_at status)",
+      "cash_settings":           "select",
+      "cash_shifts":             "select,insert",
       "cashier_pay_rates":       "",
       "cashier_payments":        "",
       "commissions":             "",
@@ -131,7 +139,7 @@ begin
       "tips":                    "select,insert,delete"
     }$$, true);
 
-    -- 4a. Privilegios EXACTOS por tabla, leídos del catálogo (31 pruebas). Un
+    -- 4a. Privilegios EXACTOS por tabla, leídos del catálogo (34 pruebas). Un
     --     privilegio de más o de menos hace fallar la prueba de esa tabla.
     v_res := v_res || array(
       select "is"(
@@ -160,7 +168,7 @@ begin
       from (select * from jsonb_each_text(current_setting('cbc.privilegios')::jsonb) order by 1) as e(tabla, privilegios)
     );
 
-    -- 4b. Toda operación SIN privilegio se rechaza al intentarla (87 pruebas): las
+    -- 4b. Toda operación SIN privilegio se rechaza al intentarla (96 pruebas): las
     --     mismas pruebas que antes de 0013 (permission denied, 42501), ahora solo
     --     para las operaciones que siguen cerradas. En tablas con UPDATE por
     --     columna se prueba modificar el id, que no está concedido. Las operaciones
@@ -502,7 +510,7 @@ begin
       'Pagado ($140) + saldo pendiente nuevo ($4) = neto');
 
     -- =========================================================================
-    -- 03 · Permisos por rol (128 pruebas). Datos propios: ids f…, abril 2027.
+    -- 03 · Permisos por rol (135 pruebas). Datos propios: ids f…, abril 2027.
     --      Cada prueba corre como el usuario real de la API (SET LOCAL ROLE
     --      authenticated + request.jwt.claims) en su propia subtransacción,
     --      que siempre se deshace (equivale a BEGIN ... ROLLBACK por prueba).
@@ -703,9 +711,9 @@ begin
         (22, 'cajera1', '5d. Cajero en turno cambia quién creó una cita: rechazado',
          $q$update appointments set created_by = 'f1000000-0000-4000-8000-000000000004' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
          '42501', null, null),
-        (23, 'cajera2', 'Cajero SIN turno activo modifica una cita: rechazado',
+        (23, 'cajera2', 'Cajero sin turno abierto en la tienda modifica una cita: rechazado',
          $q$update appointments set scheduled_at = scheduled_at + interval '1 hour' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (24, 'sinrol', 'Usuario sin rol no ve ninguna cita',
          $q$select * from appointments$q$,
          '0 filas', null, null),
@@ -715,18 +723,18 @@ begin
         -- ===========================================================================
         -- C. Caja (prueba obligatoria 6)
         -- ===========================================================================
-        (26, 'cajera2', '6. Cajero sin turno activo opera caja (registra un gasto en el turno abierto de otra): rechazado',
+        (26, 'cajera2', '6. Cajero sin turno abierto en la tienda registra un gasto en el turno (ya cerrado) de otra: rechazado',
          $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000002', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000005')$q$,
-         '42501', null, null),
-        (27, 'cajera2', '6b. Cajero sin turno activo opera caja (registra un gasto en su turno ya cerrado): rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (27, 'cajera2', '6b. Cajero sin turno abierto en la tienda opera caja (registra un gasto en su turno ya cerrado): rechazado',
          $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000001', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000005')$q$,
-         '42501', null, null),
-        (28, 'cajera2', '6c. Cajero sin turno activo crea un ticket: rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (28, 'cajera2', '6c. Cajero sin turno abierto en la tienda crea un ticket: rechazado',
          $q$insert into sales (cash_shift_id, created_by) values ('f7000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000005')$q$,
-         '42501', null, null),
-        (29, 'cajera2', '6d. Cajero sin turno activo actualiza el cuadre del día: rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (29, 'cajera2', '6d. Cajero sin turno abierto en la tienda actualiza el cuadre del día: rechazado',
          $q$update daily_closings set counted_cash = 0 where id = 'f6000000-0000-4000-8000-000000000002'$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (30, 'barbero1', '6e. Barbero (sin rol de cajero) opera caja: rechazado',
          $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000002', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000002')$q$,
          '42501', null, null),
@@ -742,12 +750,12 @@ begin
         (34, 'cajera1', 'Control: cajero en turno crea un ticket en su turno: permitido',
          $q$insert into sales (cash_shift_id, created_by) values ('f7000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000004')$q$,
          'ok', null, null),
-        (35, 'cajera1', 'Cajero en turno cambia el fondo inicial de su turno: rechazado (solo puede cerrarlo)',
+        (35, 'cajera1', 'Cajero en turno cambia el fondo inicial de su turno: rechazado',
          $q$update cash_shifts set opening_float = 0 where id = 'f7000000-0000-4000-8000-000000000002'$q$,
          '42501', null, null),
-        (36, 'cajera1', 'Control: cajero en turno cierra su turno: permitido',
+        (36, 'cajera1', 'Cajero en turno cierra su turno con UPDATE directo: rechazado (solo con cerrar_turno, 0019)',
          $q$update cash_shifts set status = 'closed', closed_at = now() where id = 'f7000000-0000-4000-8000-000000000002'$q$,
-         'ok', null, null),
+         '42501', null, null),
         (37, 'cajera1', 'Ningún rol escribe comisiones directamente (cajero en turno): rechazado',
          $q$insert into commissions (sale_item_id, base_amount, commission_rate, amount, earned_at) values ('fb000000-0000-4000-8000-000000000001', 150, 55, 83, now())$q$,
          '42501', null, null),
@@ -817,12 +825,33 @@ begin
         (54, 'cajera1', 'P32: cajero en turno registra una anulación a nombre de otra persona: rechazado',
          $q$update sales set status = 'voided', voided_at = now(), voided_by = 'f1000000-0000-4000-8000-000000000001', void_reason = 'Prueba' where id = 'fa000000-0000-4000-8000-000000000002'$q$,
          '42501', null, null),
-        (55, 'cajera2', 'P32: cajero sin turno anula un ticket: rechazado',
+        (55, 'cajera2', 'P32: cajero sin turno abierto en la tienda anula un ticket: rechazado',
          $q$update sales set status = 'voided', voided_at = now(), voided_by = 'f1000000-0000-4000-8000-000000000005', void_reason = 'Prueba' where id = 'fa000000-0000-4000-8000-000000000002'$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (56, 'sinrol', 'Usuario sin rol solo ve su propio perfil (no ve los de otros)',
          $q$select * from profiles where id <> 'f1000000-0000-4000-8000-000000000006'$q$,
-         '0 filas', null, null)
+         '0 filas', null, null),
+        (57, 'cajera2', 'Cajero activo que NO abrió el turno ve la agenda con el turno de la tienda abierto (0019)',
+         $q$select * from appointments where id = 'f8000000-0000-4000-8000-000000000002'$q$,
+         'ok', null, null),
+        (58, 'cajera2', 'Cajero activo que NO abrió el turno, sin turno abierto en la tienda: no ve la agenda (0019)',
+         $q$select * from appointments$q$,
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (59, 'cajera1', 'El cajero que abrió el turno, ya cerrado y sin otro abierto: no ve la agenda (0019)',
+         $q$select * from appointments$q$,
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (60, 'cajera2', 'Cajero que no abrió el turno modifica una cita con el turno de la tienda abierto: permitido, queda a su nombre',
+         $q$update appointments set scheduled_at = scheduled_at + interval '3 hours', ends_at = ends_at + interval '3 hours' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
+         'ok', null, $q$select updated_by = 'f1000000-0000-4000-8000-000000000005' from appointments where id = 'f8000000-0000-4000-8000-000000000002'$q$),
+        (61, 'cajera2', 'Cajero que no abrió el turno registra un gasto en el turno de la tienda, a su nombre: permitido',
+         $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000002', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000005')$q$,
+         'ok', null, null),
+        (62, 'cajera2', 'Cajero que no abrió el turno actualiza el cuadre del día del turno de la tienda: permitido',
+         $q$update daily_closings set counted_cash = 0 where id = 'f6000000-0000-4000-8000-000000000002'$q$,
+         'ok', null, null),
+        (63, 'cajera2', 'P32: cajero que no abrió el turno registra la anulación de un ticket del turno de la tienda a su nombre: permitido',
+         $q$update sales set status = 'voided', voided_at = now(), voided_by = 'f1000000-0000-4000-8000-000000000005', void_reason = 'Prueba' where id = 'fa000000-0000-4000-8000-000000000002'$q$,
+         'ok', null, null)
       ) as caso(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
 
       -- =============================================================================
@@ -868,7 +897,7 @@ begin
         ( 8, 'appointments',         'notes',              '0 filas', '0 filas', '42501'),
         ( 9, 'appointment_services', 'quoted_price',       '0 filas', '0 filas', '0 filas'),
         (10, 'daily_closings',       'notes',              '0 filas', '0 filas', '42501'),
-        (11, 'cash_shifts',          'status',             '0 filas', '0 filas', '42501'),
+        (11, 'cash_shifts',          'status',             '0 filas', '42501',   '42501'),
         (12, 'shift_handoffs',       'verification_notes', '0 filas', '0 filas', '42501'),
         (13, 'cash_movements',       'id',                 '0 filas', '42501',   '42501'),
         (14, 'sales',                'status',             '0 filas', '0 filas', '42501'),
@@ -911,8 +940,8 @@ begin
     end loop;
 
     -- =========================================================================
-    -- 04 · Clientes y servicios (52 pruebas). Datos propios: ids d…, mayo 2027.
-    --      A (6) restricciones y catálogo real, B (5) sin sesión, C (41) por
+    -- 04 · Clientes y servicios (53 pruebas). Datos propios: ids d…, mayo 2027.
+    --      A (6) restricciones y catálogo real, B (5) sin sesión, C (42) por
     --      rol, cada una en su propia subtransacción que siempre se deshace.
     -- =========================================================================
     update cash_shifts set status = 'closed', closed_at = now() where status = 'open';
@@ -1001,7 +1030,7 @@ begin
                      'anon no puede leer servicios');
     reset role;
 
-    -- C. Con sesión, por rol (41)
+    -- C. Con sesión, por rol (42)
     for prueba in
       select c.descripcion, c.sentencia, c.esperado, c.preparar, c.verificar,
         case c.usuario
@@ -1030,9 +1059,9 @@ begin
         (4, 'admin', 'Alta válida: administrador (sin rol de barbero) registra un cliente',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Admin', '5550199414', 'd1000000-0000-4000-8000-000000000006')$q$,
          'ok', null, null),
-        (5, 'cajera2', 'Cajero SIN turno registra un cliente a su nombre: permitido (0016)',
+        (5, 'cajera2', 'Cajero sin turno abierto en la tienda registra un cliente a su nombre: permitido (0016)',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Turno', '5550199415', 'd1000000-0000-4000-8000-000000000004')$q$,
-         'ok', null,
+         'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$,
          $q$select created_by = 'd1000000-0000-4000-8000-000000000004' from customers where phone = '5550199415'$q$),
         (6, 'sinrol', 'Usuario sin rol registra un cliente: rechazado',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Rol', '5550199416', 'd1000000-0000-4000-8000-000000000005')$q$,
@@ -1076,9 +1105,9 @@ begin
         (16, 'admin', 'Administrador (sin rol de barbero) edita un cliente: permitido',
          $q$update customers set notes = 'Editado por admin' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
          'ok', null, null),
-        (17, 'cajera2', 'Cajero SIN turno edita un cliente: rechazado',
+        (17, 'cajera2', 'Cajero sin turno abierto en la tienda edita un cliente: rechazado',
          $q$update customers set full_name = 'Cambiado sin turno' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (18, 'sinrol', 'Usuario sin rol edita un cliente: rechazado',
          $q$update customers set full_name = 'Cambiado sin rol' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
          '0 filas', null, null),
@@ -1103,9 +1132,9 @@ begin
         (23, 'admin', 'Administrador consulta clientes: permitido',
          $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
          'ok', null, null),
-        (24, 'cajera2', 'Cajero SIN turno consulta clientes: permitido (0016)',
+        (24, 'cajera2', 'Cajero sin turno abierto en la tienda consulta clientes: permitido (0016)',
          $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
-         'ok', null, null),
+         'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (25, 'sinrol', 'Usuario sin rol consulta clientes: no ve ninguno',
          $q$select * from customers$q$,
          '0 filas', null, null),
@@ -1127,9 +1156,9 @@ begin
         (30, 'admin', 'Administrador lee el catálogo de servicios: permitido',
          $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
          'ok', null, null),
-        (31, 'cajera2', 'Cajero SIN turno lee el catálogo de servicios: permitido (0017)',
+        (31, 'cajera2', 'Cajero sin turno abierto en la tienda lee el catálogo de servicios: permitido (0017)',
          $q$select * from services$q$,
-         'ok', null, null),
+         'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (32, 'sinrol', 'Usuario sin rol lee servicios: no ve ninguno',
          $q$select * from services$q$,
          '0 filas', null, null),
@@ -1149,21 +1178,24 @@ begin
         -- Cajero sin turno: alta y búsqueda (0016). Registrar, consultar y editar ya
         -- están arriba (5, 24 y 17).
         -- ---------------------------------------------------------------------------
-        (37, 'cajera2', 'Cajero SIN turno registra un teléfono duplicado: rechazado',
+        (37, 'cajera2', 'Cajero sin turno abierto en la tienda registra un teléfono duplicado: rechazado',
          $q$insert into customers (full_name, phone, created_by) values ('Otro Cliente', '5550199401', 'd1000000-0000-4000-8000-000000000004')$q$,
-         '23505', null, null),
-        (38, 'cajera2', 'Cajero SIN turno busca por teléfono: encuentra al cliente',
+         '23505', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (38, 'cajera2', 'Cajero sin turno abierto en la tienda busca por teléfono: encuentra al cliente',
          $q$select * from customers where phone like '5550199401%'$q$,
-         'ok', null, null),
-        (39, 'cajera2', 'Cajero SIN turno registra a nombre de otra persona: rechazado',
+         'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (39, 'cajera2', 'Cajero sin turno abierto en la tienda registra a nombre de otra persona: rechazado',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Ajeno', '5550199418', 'd1000000-0000-4000-8000-000000000003')$q$,
-         '42501', null, null),
-        (40, 'cajera2', 'Cajero SIN turno borra un cliente: rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (40, 'cajera2', 'Cajero sin turno abierto en la tienda borra un cliente: rechazado',
          $q$delete from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
-         '42501', null, null),
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (41, 'cajera2', 'Cajero con el perfil inactivo registra un cliente: rechazado',
          $q$insert into customers (full_name, phone, created_by) values ('Cliente Inactivo', '5550199419', 'd1000000-0000-4000-8000-000000000004')$q$,
-         '42501', $q$update profiles set is_active = false where id = 'd1000000-0000-4000-8000-000000000004'$q$, null)
+         '42501', $q$update profiles set is_active = false where id = 'd1000000-0000-4000-8000-000000000004'$q$, null),
+        (42, 'cajera2', 'Cajero que no abrió el turno edita un cliente con el turno de la tienda abierto: permitido (0019)',
+         $q$update customers set full_name = 'Cambiado por la cajera 2' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, $q$select full_name = 'Cambiado por la cajera 2' from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$)
       ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
       order by c.n
     loop
@@ -1197,9 +1229,9 @@ begin
     end loop;
 
     -- =========================================================================
-    -- 05 · Agenda (159 pruebas). Datos propios: ids c…, junio 2027.
+    -- 05 · Agenda (160 pruebas). Datos propios: ids c…, junio 2027.
     --      A (16) restricciones, B (9) fuera de horario, C (17) privilegios de las
-    --      funciones, D (9) sin sesión, E (108) por rol, cada una en su propia
+    --      funciones, D (9) sin sesión, E (109) por rol, cada una en su propia
     --      subtransacción que siempre se deshace.
     -- =========================================================================
     -- Si en el proyecto hay un turno abierto, se cierra (se deshace al final): solo
@@ -1417,7 +1449,7 @@ begin
       (select string_agg(p.proname::text, ', ' order by p.proname)
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-      'create_appointment, list_appointment_cancellers, list_barber_names, list_users, set_user_active, set_user_roles, update_appointment',
+      'abrir_turno, autorizar_descuento, cerrar_turno, cobrar_cita, create_appointment, list_appointment_cancellers, list_barber_names, list_users, resumen_turno, set_user_active, set_user_roles, update_appointment',
       'authenticated no puede ejecutar ninguna otra función de public');
 
     -- D. Sin sesión (anon): ningún acceso (9)
@@ -1442,7 +1474,7 @@ begin
       '42501', null, 'anon no puede llamar list_barber_names');
     reset role;
 
-    -- E. Con sesión, por rol (108)
+    -- E. Con sesión, por rol (109)
     for prueba in
       select c.descripcion, c.sentencia, c.esperado, c.preparar, c.verificar,
         case c.usuario
@@ -1480,9 +1512,9 @@ begin
         (5, 'admin', 'Administrador crea una cita: permitido',
          $q$select public.create_appointment('c2000000-0000-4000-8000-000000000003', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-09 10:00-07', null)$q$,
          'ok', null, null),
-        (6, 'cajera2', 'Cajero SIN turno crea una cita: rechazado',
+        (6, 'cajera2', 'Cajero sin turno abierto en la tienda crea una cita: rechazado',
          $q$select public.create_appointment('c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-09 10:00-07', null)$q$,
-         '42501', null, null),
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (7, 'sinrol', 'Usuario sin rol crea una cita: rechazado',
          $q$select public.create_appointment('c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-09 10:00-07', null)$q$,
          '42501', null, null),
@@ -1563,9 +1595,9 @@ begin
         (27, 'admin', 'Administrador ve a los barberos (columnas de la agenda)',
          $q$select * from barbers where id = 'c2000000-0000-4000-8000-000000000002'$q$,
          'ok', null, null),
-        (28, 'cajera2', 'Cajero SIN turno no ve ninguna cita',
+        (28, 'cajera2', 'Cajero sin turno abierto en la tienda no ve ninguna cita',
          $q$select * from appointments$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (29, 'sinrol', 'Usuario sin rol no ve ninguna cita',
          $q$select * from appointments$q$,
          '0 filas', null, null),
@@ -1619,9 +1651,9 @@ begin
         (42, 'dueno', 'Dueño (admin y barbero) modifica la cita de otro barbero: permitido',
          $q$select public.update_appointment('c8000000-0000-4000-8000-000000000002', 'c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', '2027-06-07 16:00-07', null)$q$,
          'ok', null, null),
-        (43, 'cajera2', 'Cajero SIN turno modifica una cita: rechazado',
+        (43, 'cajera2', 'Cajero sin turno abierto en la tienda modifica una cita: rechazado',
          $q$select public.update_appointment('c8000000-0000-4000-8000-000000000001', 'c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', null, null)$q$,
-         '42501', null, null),
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (44, 'sinrol', 'Usuario sin rol modifica una cita: rechazado',
          $q$select public.update_appointment('c8000000-0000-4000-8000-000000000001', 'c2000000-0000-4000-8000-000000000002', array['c3000000-0000-4000-8000-000000000001']::uuid[], 'c4000000-0000-4000-8000-000000000001', null, null)$q$,
          '42501', null, null),
@@ -1748,9 +1780,9 @@ begin
         (76, 'barbero1', 'Barbero lee su propia ficha de barbero: permitido',
          $q$select * from barbers where id = 'c2000000-0000-4000-8000-000000000002'$q$,
          'ok', null, null),
-        (77, 'cajera2', 'Cajero SIN turno pide quién canceló: rechazado',
+        (77, 'cajera2', 'Cajero sin turno abierto en la tienda pide quién canceló: rechazado',
          $q$select * from public.list_appointment_cancellers(array['c8000000-0000-4000-8000-000000000006']::uuid[])$q$,
-         '42501', null, null),
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (78, 'sinrol', 'Usuario sin rol pide quién canceló: rechazado',
          $q$select * from public.list_appointment_cancellers(array['c8000000-0000-4000-8000-000000000006']::uuid[])$q$,
          '42501', null, null),
@@ -1796,9 +1828,9 @@ begin
         (89, 'cajera1', 'Regresar una cita en curso a programada: rechazado',
          $q$update appointments set status = 'scheduled' where id = 'c8000000-0000-4000-8000-000000000004'$q$,
          '23514', null, null),
-        (90, 'cajera2', 'Cajero SIN turno inicia una cita: rechazado',
+        (90, 'cajera2', 'Cajero sin turno abierto en la tienda inicia una cita: rechazado',
          $q$update appointments set status = 'in_progress' where id = 'c8000000-0000-4000-8000-000000000001'$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         -- ---------------------------------------------------------------------------
         -- Motivos de cancelación (0017)
         -- ---------------------------------------------------------------------------
@@ -1860,7 +1892,10 @@ begin
          $q$select 1 from appointments a join cancellation_reasons r on r.id = a.cancellation_reason_id where a.id = 'c8000000-0000-4000-8000-000000000001' and r.name = 'Motivo de prueba (05)'$q$,
          'ok', $q$update appointments set status = 'cancelled', cancelled_at = now(), cancelled_by = 'c1000000-0000-4000-8000-000000000002', cancellation_reason_id = 'c3200000-0000-4000-8000-000000000001' where id = 'c8000000-0000-4000-8000-000000000001';
             update cancellation_reasons set is_active = false where id = 'c3200000-0000-4000-8000-000000000001'$q$,
-         $q$update appointments set notes = 'La base sí puede corregirla' where id = 'c8000000-0000-4000-8000-000000000001' returning true$q$)
+         $q$update appointments set notes = 'La base sí puede corregirla' where id = 'c8000000-0000-4000-8000-000000000001' returning true$q$),
+        (109, 'cajera2', 'Cajero que no abrió el turno ve las citas de todos los barberos con el turno de la tienda abierto (0019)',
+         $q$select * from appointments where id = 'c8000000-0000-4000-8000-000000000001'$q$,
+         'ok', null, null)
       ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
       order by c.n
     loop
@@ -1894,8 +1929,8 @@ begin
     end loop;
 
     -- =========================================================================
-    -- 06 · Catálogo, encargado, nombre completo y motivos (154 pruebas). Datos propios:
-    --      ids b…, julio 2027. A (26) restricciones, B (128) por rol, cada una en su
+    -- 06 · Catálogo, encargado, nombre completo y motivos (157 pruebas). Datos propios:
+    --      ids b…, julio 2027. A (27) restricciones, B (130) por rol, cada una en su
     --      propia subtransacción que siempre se deshace.
     -- =========================================================================
     -- Si en el proyecto hay un turno abierto, se cierra (se deshace al final): solo
@@ -1984,7 +2019,7 @@ begin
     select a::uuid, 'b3000000-0000-4000-8000-000000000001', 120
     from unnest(array['b8000000-0000-4000-8000-000000000001', 'b8000000-0000-4000-8000-000000000002', 'b8000000-0000-4000-8000-000000000003']) as a;
 
-    -- A. Restricciones de secciones, servicios, clientes y motivos (26)
+    -- A. Restricciones de secciones, servicios, clientes y motivos (27)
     v_res := v_res || "is"(
       (select string_agg(v.name, ', ' order by v.name) from services v join service_sections s on s.id = v.section_id
        where s.name = 'Cortes' and v.id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')),
@@ -2053,7 +2088,12 @@ begin
       (select string_agg(action, ', ') from audit_logs where table_name = 'cancellation_reasons' and record_id = 'b3200000-0000-4000-8000-000000000001'),
       'insert',
       'Los motivos de cancelación quedan en la bitácora');
-    -- Con solo dos activos, se desactivan uno tras otro.
+    -- Con solo dos activos, se desactivan uno tras otro. Antes se guarda qué motivos
+    -- estaban activos (los reales de 0017 y los de esta prueba) para dejarlos igual
+    -- al terminar: si no, las secciones siguientes del mismo script (07, 08)
+    -- encontrarían los motivos reales inactivos.
+    create temp table cbc_motivos_activos_06 on commit drop as
+      select id from cancellation_reasons where is_active;
     update cancellation_reasons set is_active = (id in ('b3200000-0000-4000-8000-000000000001', 'b3200000-0000-4000-8000-000000000002'));
     v_res := v_res || lives_ok(
       $$update cancellation_reasons set is_active = false where id = 'b3200000-0000-4000-8000-000000000001'$$,
@@ -2071,9 +2111,16 @@ begin
     v_res := v_res || lives_ok(
       $$update cancellation_reasons set name = 'Inactivo renombrado (06)' where id = 'b3200000-0000-4000-8000-000000000001'$$,
       'Corregir un motivo inactivo mientras quede otro activo: permitido');
-    update cancellation_reasons set is_active = true, name = 'Motivo de prueba (06)' where id = 'b3200000-0000-4000-8000-000000000001';
+    -- Restaura los motivos activos de antes de la prueba y el nombre del motivo propio.
+    update cancellation_reasons set name = 'Motivo de prueba (06)' where id = 'b3200000-0000-4000-8000-000000000001';
+    update cancellation_reasons set is_active = (id in (select id from cbc_motivos_activos_06));
+    v_res := v_res || ok(
+      (select array_agg(id order by id) from cancellation_reasons where is_active)
+      = (select array_agg(id order by id) from cbc_motivos_activos_06),
+      'Al terminar, los motivos activos quedan como antes de la prueba (los reales de 0017 siguen activos)');
+    drop table cbc_motivos_activos_06;
 
-    -- B. Con sesión, por rol (128)
+    -- B. Con sesión, por rol (130)
     for prueba in
       select c.descripcion, c.sentencia, c.esperado, c.preparar, c.verificar,
         case c.usuario
@@ -2160,21 +2207,21 @@ begin
         (21, 'cajera1', 'Cajero en turno cambia un precio: rechazado',
          $q$update services set price = 150 where id = 'b3000000-0000-4000-8000-000000000001'$q$,
          '0 filas', null, null),
-        (22, 'cajera2', 'Cajero SIN turno lee las secciones: permitido',
+        (22, 'cajera2', 'Cajero sin turno abierto en la tienda lee las secciones: permitido',
          $q$select * from service_sections$q$,
-         'ok', null, null),
-        (23, 'cajera2', 'Cajero SIN turno crea una sección: rechazado',
+         'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (23, 'cajera2', 'Cajero sin turno abierto en la tienda crea una sección: rechazado',
          $q$insert into service_sections (name, sort_order) values ('Faciales (06)', 60)$q$,
-         '42501', null, null),
-        (24, 'cajera2', 'Cajero SIN turno modifica una sección: rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (24, 'cajera2', 'Cajero sin turno abierto en la tienda modifica una sección: rechazado',
          $q$update service_sections set name = 'Cambiada (06)' where id = 'b3100000-0000-4000-8000-000000000001'$q$,
-         '0 filas', null, null),
-        (25, 'cajera2', 'Cajero SIN turno crea un servicio: rechazado',
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (25, 'cajera2', 'Cajero sin turno abierto en la tienda crea un servicio: rechazado',
          $q$insert into services (name, price, duration_minutes, section_id) values ('Cejas (06)', 80, 15, 'b3100000-0000-4000-8000-000000000001')$q$,
-         '42501', null, null),
-        (26, 'cajera2', 'Cajero SIN turno cambia un precio: rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (26, 'cajera2', 'Cajero sin turno abierto en la tienda cambia un precio: rechazado',
          $q$update services set price = 150 where id = 'b3000000-0000-4000-8000-000000000001'$q$,
-         '0 filas', null, null),
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (27, 'barbero1', 'Barbero lee las secciones: permitido',
          $q$select * from service_sections$q$,
          'ok', null, null),
@@ -2310,9 +2357,9 @@ begin
         (68, 'cajera1', 'Cajero en turno deja a un cliente sin apellido: rechazado',
          $q$update customers set full_name = 'Ana' where id = 'b4000000-0000-4000-8000-000000000001'$q$,
          '23514', null, null),
-        (69, 'cajera2', 'Cajero SIN turno registra un cliente sin apellido: rechazado',
+        (69, 'cajera2', 'Cajero sin turno abierto en la tienda registra un cliente sin apellido: rechazado',
          $q$insert into customers (full_name, phone, created_by) values ('Ana', '5550199622', 'b1000000-0000-4000-8000-000000000004')$q$,
-         '23514', null, null),
+         '23514', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         -- ---------------------------------------------------------------------------
         -- Encargado: cuentas, roles y caja siguen cerrados
         -- ---------------------------------------------------------------------------
@@ -2397,21 +2444,21 @@ begin
         (95, 'cajera1', 'Cajero en turno borra un motivo: rechazado',
          $q$delete from cancellation_reasons where id = 'b3200000-0000-4000-8000-000000000002'$q$,
          '42501', null, null),
-        (96, 'cajera2', 'Cajero SIN turno lee los motivos de cancelación: permitido',
+        (96, 'cajera2', 'Cajero sin turno abierto en la tienda lee los motivos de cancelación: permitido',
          $q$select * from cancellation_reasons$q$,
-         'ok', null, null),
-        (97, 'cajera2', 'Cajero SIN turno crea un motivo: rechazado',
+         'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (97, 'cajera2', 'Cajero sin turno abierto en la tienda crea un motivo: rechazado',
          $q$insert into cancellation_reasons (code, name, sort_order) values ('prueba_06_c', 'Motivo nuevo (06)', 95)$q$,
-         '42501', null, null),
-        (98, 'cajera2', 'Cajero SIN turno edita un motivo: rechazado',
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (98, 'cajera2', 'Cajero sin turno abierto en la tienda edita un motivo: rechazado',
          $q$update cancellation_reasons set name = 'Cambiado (06)', sort_order = 96 where id = 'b3200000-0000-4000-8000-000000000001'$q$,
-         '0 filas', null, null),
-        (99, 'cajera2', 'Cajero SIN turno desactiva un motivo: rechazado',
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (99, 'cajera2', 'Cajero sin turno abierto en la tienda desactiva un motivo: rechazado',
          $q$update cancellation_reasons set is_active = false where id = 'b3200000-0000-4000-8000-000000000001'$q$,
-         '0 filas', null, null),
-        (100, 'cajera2', 'Cajero SIN turno borra un motivo: rechazado',
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (100, 'cajera2', 'Cajero sin turno abierto en la tienda borra un motivo: rechazado',
          $q$delete from cancellation_reasons where id = 'b3200000-0000-4000-8000-000000000002'$q$,
-         '42501', null, null),
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (101, 'barbero1', 'Barbero lee los motivos de cancelación: permitido',
          $q$select * from cancellation_reasons$q$,
          'ok', null, null),
@@ -2469,9 +2516,9 @@ begin
         (118, 'encbarbero', 'Encargado y barbero lee en barbers los porcentajes de los demás: no ve ninguno',
          $q$select commission_rate from barbers where id <> 'b2000000-0000-4000-8000-000000000003'$q$,
          '0 filas', null, null),
-        (119, 'cajera2', 'Cajero SIN turno pide los nombres de los barberos: rechazado',
+        (119, 'cajera2', 'Cajero sin turno abierto en la tienda pide los nombres de los barberos: rechazado',
          $q$select * from public.list_barber_names()$q$,
-         '42501', null, null),
+         '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
         (120, 'sinrol', 'Usuario sin rol pide los nombres de los barberos: rechazado',
          $q$select * from public.list_barber_names()$q$,
          '42501', null, null),
@@ -2499,9 +2546,15 @@ begin
         (127, 'cajera1', 'Cajero en turno lee los porcentajes de comisión de los barberos (pago semanal): permitido',
          $q$select commission_rate from barbers where id = 'b2000000-0000-4000-8000-000000000002' and commission_rate = 55$q$,
          'ok', null, null),
-        (128, 'cajera2', 'Cajero SIN turno lee los porcentajes de comisión: no ve ninguno',
+        (128, 'cajera2', 'Cajero sin turno abierto en la tienda lee los porcentajes de comisión: no ve ninguno',
          $q$select commission_rate from barbers$q$,
-         '0 filas', null, null)
+         '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+        (129, 'cajera2', 'Cajero que no abrió el turno pide los nombres de los barberos con el turno de la tienda abierto: permitido (0019)',
+         $q$select * from public.list_barber_names() b where b.barber_id = 'b2000000-0000-4000-8000-000000000002'$q$,
+         'ok', null, null),
+        (130, 'cajera2', 'Cajero que no abrió el turno lee los porcentajes de comisión con el turno de la tienda abierto: permitido (0019)',
+         $q$select commission_rate from barbers where id = 'b2000000-0000-4000-8000-000000000002' and commission_rate = 55$q$,
+         'ok', null, null)
       ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
       order by c.n
     loop
@@ -2691,7 +2744,7 @@ begin
       (select string_agg(p.proname::text, ', ' order by p.proname)
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-      'create_appointment, list_appointment_cancellers, list_barber_names, list_users, set_user_active, set_user_roles, update_appointment',
+      'abrir_turno, autorizar_descuento, cerrar_turno, cobrar_cita, create_appointment, list_appointment_cancellers, list_barber_names, list_users, resumen_turno, set_user_active, set_user_roles, update_appointment',
       'authenticated no puede ejecutar ninguna otra función de public');
 
     v_res := v_res || ok(
@@ -2945,6 +2998,493 @@ begin
       v_res := v_res || "is"(v_resultado, prueba.esperado, prueba.descripcion);
     end loop;
 
+    -- =========================================================================
+    -- 08 · Cobro de citas y turnos de caja (84 pruebas). Datos propios: ids a8…,
+    --      septiembre 2027. Los pasos se acumulan (cobros → esperado → cierre):
+    --      cada throws_ok/lives_ok corre en su propio savepoint y todo se
+    --      deshace al final con el resto del script.
+    -- =========================================================================
+    -- -----------------------------------------------------------------------------
+    -- Datos de la prueba (como postgres)
+    -- -----------------------------------------------------------------------------
+    -- Si hay un turno abierto, se cierra (se deshace al final).
+    update cash_shifts set status = 'closed', closed_at = now() where status = 'open';
+
+    insert into auth.users (instance_id, id, aud, role, email, raw_user_meta_data) values
+      ('00000000-0000-0000-0000-000000000000', 'a8100000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'cobro.dueno@example.com',   '{"full_name":"Dueño Cobro"}'),
+      ('00000000-0000-0000-0000-000000000000', 'a8100000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'cobro.barbero@example.com', '{"full_name":"Barbero Cobro"}'),
+      ('00000000-0000-0000-0000-000000000000', 'a8100000-0000-4000-8000-000000000003', 'authenticated', 'authenticated', 'cobro.cajera1@example.com', '{"full_name":"Cajera Uno Cobro"}'),
+      ('00000000-0000-0000-0000-000000000000', 'a8100000-0000-4000-8000-000000000004', 'authenticated', 'authenticated', 'cobro.cajera2@example.com', '{"full_name":"Cajera Dos Cobro"}');
+
+    -- 0012 ya creó los perfiles; esto solo asegura el nombre.
+    insert into profiles (id, full_name) values
+      ('a8100000-0000-4000-8000-000000000001', 'Dueño Cobro'),
+      ('a8100000-0000-4000-8000-000000000002', 'Barbero Cobro'),
+      ('a8100000-0000-4000-8000-000000000003', 'Cajera Uno Cobro'),
+      ('a8100000-0000-4000-8000-000000000004', 'Cajera Dos Cobro')
+      on conflict (id) do update set full_name = excluded.full_name;
+
+    -- Dueño: admin + barber (P5). Barbero: barber. Cajeras: cashier.
+    insert into profile_roles (profile_id, role_id)
+    select p.id::uuid, r.id
+    from (values
+      ('a8100000-0000-4000-8000-000000000001', 'admin'),
+      ('a8100000-0000-4000-8000-000000000001', 'barber'),
+      ('a8100000-0000-4000-8000-000000000002', 'barber'),
+      ('a8100000-0000-4000-8000-000000000003', 'cashier'),
+      ('a8100000-0000-4000-8000-000000000004', 'cashier')
+    ) as p(id, code)
+    join roles r on r.code = p.code;
+
+    insert into barbers (id, profile_id, display_name, commission_rate) values
+      ('a8200000-0000-4000-8000-000000000001', 'a8100000-0000-4000-8000-000000000002', 'Barbero (cobro)', 55),
+      ('a8200000-0000-4000-8000-000000000002', 'a8100000-0000-4000-8000-000000000001', 'Dueño (cobro)', 100);
+
+    insert into services (id, name, price, level, duration_minutes, section_id) values
+      ('a8300000-0000-4000-8000-000000000001', 'Corte grande (prueba cobro)',  170, 'large',  40, '31000000-0000-4000-8000-000000000001'),
+      ('a8300000-0000-4000-8000-000000000002', 'Corte mediano (prueba cobro)', 100, 'medium', 40, '31000000-0000-4000-8000-000000000001');
+
+    insert into customers (id, full_name, phone, created_by) values
+      ('a8400000-0000-4000-8000-000000000001', 'Cliente Cobro', '5550199801', 'a8100000-0000-4000-8000-000000000001');
+
+    insert into daily_closings (id, business_date) values
+      ('a8600000-0000-4000-8000-000000000001', '2027-09-06'),
+      ('a8600000-0000-4000-8000-000000000002', '2027-09-07');
+
+    -- Turno abierto de la cajera 1, fondo inicial $500.
+    insert into cash_shifts (id, daily_closing_id, cashier_id, shift_type, status, opened_at, opening_float) values
+      ('a8700000-0000-4000-8000-000000000001', 'a8600000-0000-4000-8000-000000000001',
+       'a8100000-0000-4000-8000-000000000003', 'morning', 'open', '2027-09-06 08:00-07', 500);
+
+    -- Citas del lunes 6 de septiembre de 2027 (cada una a otra hora: sin traslapes).
+    --   1 terminada, barbero 55 %, corte grande   → cobro válido en efectivo
+    --   2 en curso                                 → no se cobra
+    --   3 cancelada                                → no se cobra
+    --   4 terminada, el dueño (100 %), corte grande
+    --   5 terminada, barbero, corte mediano        → propina sin comisión
+    --   6 terminada, barbero, corte grande         → descuento del administrador
+    --   7 terminada, barbero, corte grande         → tarjeta con cargo pagado en efectivo
+    --   8 terminada, barbero, corte grande         → pago mixto
+    --   9 terminada, barbero, corte mediano        → se intenta cobrar sin turno
+    --  10 terminada, barbero, corte mediano        → la cajera 2 cobra en el turno de la tienda
+    insert into appointments (id, customer_id, barber_id, scheduled_at, ends_at, status, started_at, finished_at,
+                              cancelled_at, cancelled_by, cancellation_reason_id, created_by) values
+      ('a8800000-0000-4000-8000-000000000001', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 09:00-07', '2027-09-06 09:40-07', 'completed', '2027-09-06 09:00-07', '2027-09-06 09:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000002', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 10:00-07', '2027-09-06 10:40-07', 'in_progress', '2027-09-06 10:00-07', null, null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000003', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 11:00-07', '2027-09-06 11:40-07', 'cancelled', null, null, '2027-09-06 08:30-07', 'a8100000-0000-4000-8000-000000000003',
+       (select id from public.cancellation_reasons where is_active order by sort_order limit 1), 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000004', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000002',
+       '2027-09-06 09:00-07', '2027-09-06 09:40-07', 'completed', '2027-09-06 09:00-07', '2027-09-06 09:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000005', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 12:00-07', '2027-09-06 12:40-07', 'completed', '2027-09-06 12:00-07', '2027-09-06 12:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000006', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 13:00-07', '2027-09-06 13:40-07', 'completed', '2027-09-06 13:00-07', '2027-09-06 13:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000007', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 14:00-07', '2027-09-06 14:40-07', 'completed', '2027-09-06 14:00-07', '2027-09-06 14:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000008', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 15:00-07', '2027-09-06 15:40-07', 'completed', '2027-09-06 15:00-07', '2027-09-06 15:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000009', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 16:00-07', '2027-09-06 16:40-07', 'completed', '2027-09-06 16:00-07', '2027-09-06 16:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003'),
+      ('a8800000-0000-4000-8000-000000000010', 'a8400000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001',
+       '2027-09-06 17:00-07', '2027-09-06 17:40-07', 'completed', '2027-09-06 17:00-07', '2027-09-06 17:40-07', null, null, null, 'a8100000-0000-4000-8000-000000000003');
+
+    insert into appointment_services (appointment_id, service_id, quoted_price) values
+      ('a8800000-0000-4000-8000-000000000001', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000002', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000003', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000004', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000005', 'a8300000-0000-4000-8000-000000000002', 100),
+      ('a8800000-0000-4000-8000-000000000006', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000007', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000008', 'a8300000-0000-4000-8000-000000000001', 170),
+      ('a8800000-0000-4000-8000-000000000009', 'a8300000-0000-4000-8000-000000000002', 100),
+      ('a8800000-0000-4000-8000-000000000010', 'a8300000-0000-4000-8000-000000000002', 100);
+
+    -- =============================================================================
+    -- A. Estructura (13 pruebas)
+    -- =============================================================================
+    v_res := v_res || has_table('public', 'appointment_payments', 'Existe la tabla de cobros appointment_payments');
+    v_res := v_res || has_table('public', 'appointment_discounts', 'Existe la tabla de descuentos appointment_discounts');
+    v_res := v_res || has_table('public', 'cash_settings', 'Existe la tabla de configuración cash_settings');
+    v_res := v_res || "is"((select card_fee from cash_settings where id), 3::numeric,
+      'El cargo por tarjeta configurado es $3');
+    v_res := v_res || has_column('public', 'cash_shifts', 'opening_float', 'cash_shifts tiene el fondo inicial (opening_float)');
+    v_res := v_res || has_column('public', 'cash_shifts', 'expected_cash', 'cash_shifts tiene el efectivo esperado');
+    v_res := v_res || has_column('public', 'cash_shifts', 'counted_cash', 'cash_shifts tiene el efectivo contado');
+    v_res := v_res || has_column('public', 'cash_shifts', 'cash_difference', 'cash_shifts tiene la diferencia');
+    v_res := v_res || has_column('public', 'cash_shifts', 'closed_by', 'cash_shifts tiene quién cerró');
+    v_res := v_res || ok(
+      (select indexdef ilike 'create unique index%(status)%where%open%'
+       from pg_indexes where schemaname = 'public' and indexname = 'cash_shifts_one_open_idx'),
+      'Índice único: un solo turno abierto en toda la tienda');
+    v_res := v_res || ok(
+      to_regclass('public.cash_shifts_one_open_per_cashier_idx') is null,
+      'No hay índice de turno abierto por cajero');
+    v_res := v_res || ok(public.has_role('a8100000-0000-4000-8000-000000000001', 'admin')
+          and public.has_role('a8100000-0000-4000-8000-000000000001', 'barber'),
+      'Datos: el dueño tiene los roles admin y barber');
+    v_res := v_res || ok(not public.has_role('a8100000-0000-4000-8000-000000000003', 'admin'),
+      'Datos: la cajera no es administradora');
+
+    -- =============================================================================
+    -- B. Cobros y descuentos con sesión (25 pruebas)
+    -- =============================================================================
+
+    -- B.1 Cajera 1, la que abrió el turno de la tienda.
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+    set local role authenticated;
+
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000002', '[{"method":"cash"}]')$$,
+      '23514', 'Solo se cobra una cita terminada.',
+      'Cobrar una cita que no ha terminado (en curso): rechazado');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000003', '[{"method":"cash"}]')$$,
+      '23514', 'Una cita cancelada no se cobra.',
+      'Cobrar una cita cancelada: rechazado');
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000001', '[{"method":"cash"}]')$$,
+      'Cobro válido: cita terminada, cajera en turno, efectivo');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000001', '[{"method":"cash"}]')$$,
+      '23514', 'La cita ya está cobrada.',
+      'Cobrar dos veces la misma cita: rechazado');
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000004', '[{"method":"cash"}]')$$,
+      'Cobro de una cita del dueño');
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000005', '[{"method":"transfer","tip":30}]')$$,
+      'Cobro por transferencia con propina de $30');
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000007', '[{"method":"card","card_fee_method":"cash","terminal_voucher":"000123"}]')$$,
+      'Cobro con tarjeta y cargo por tarjeta pagado en efectivo');
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000008', '[{"method":"cash","amount":100,"tip":10},{"method":"card","amount":70,"terminal_voucher":"000124"}]')$$,
+      'Pago mixto: $100 + $10 de propina en efectivo y $70 con tarjeta');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"card"}]')$$,
+      '23514', 'El cobro con tarjeta necesita el número de recibo de la terminal.',
+      'Cobro con tarjeta sin número de recibo de la terminal: rechazado');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"card","terminal_voucher":"   "}]')$$,
+      '23514', 'El cobro con tarjeta necesita el número de recibo de la terminal.',
+      'Cobro con tarjeta con recibo en blanco: rechazado');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"cash","amount":99.50},{"method":"transfer","amount":70.50}]')$$,
+      '23514', null,
+      'Monto del servicio con centavos: rechazado (pesos enteros)');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"cash","amount":100}]')$$,
+      '23514', null,
+      'Cobro que no suma el precio: rechazado');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"cash","amount":100},{"method":"cash","amount":70}]')$$,
+      '23514', 'Un pago mixto usa dos formas de pago distintas.',
+      'Pago mixto con la misma forma de pago dos veces: rechazado');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"cash","tip":10.50}]')$$,
+      '23514', null,
+      'Propina con centavos: rechazada (pesos enteros)');
+    v_res := v_res || throws_ok(
+      $$select public.autorizar_descuento('a8800000-0000-4000-8000-000000000006', 20, 'Cliente frecuente')$$,
+      '42501', 'Solo el administrador autoriza descuentos.',
+      'Descuento registrado por la cajera: rechazado');
+    v_res := v_res || throws_ok(
+      $$insert into public.appointment_payments (appointment_id, cash_shift_id, barber_id, method, service_amount, total_amount, commission_rate, commission_amount, charged_by)
+        values ('a8800000-0000-4000-8000-000000000006', 'a8700000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001', 'cash', 170, 170, 55, 94, 'a8100000-0000-4000-8000-000000000003')$$,
+      '42501', null,
+      'La cajera no inserta cobros directamente (solo con cobrar_cita)');
+    v_res := v_res || throws_ok(
+      $$update public.cash_shifts set status = 'closed', closed_at = now() where id = 'a8700000-0000-4000-8000-000000000001'$$,
+      '42501', null,
+      'La cajera no cierra su turno con UPDATE directo (solo con cerrar_turno)');
+    v_res := v_res || throws_ok(
+      $$select public.abrir_turno('afternoon', 500.50)$$,
+      '23514', null,
+      'Abrir turno con fondo inicial con centavos: rechazado');
+    reset role;
+
+    -- B.2 Cajera 2: no abrió el turno, pero cobra en el turno de la tienda.
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000010', '[{"method":"card","terminal_voucher":"000125"}]')$$,
+      'Otra cajera cobra con tarjeta en el turno abierto de la tienda');
+    reset role;
+
+    -- B.3 Barbero (sin rol de cajero ni de administrador).
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"cash"}]')$$,
+      '42501', null,
+      'El barbero no cobra');
+    v_res := v_res || throws_ok(
+      $$select public.abrir_turno('afternoon', 500)$$,
+      '42501', null,
+      'El barbero no abre turno');
+    reset role;
+
+    -- B.4 Dueño (administrador, sin turno propio).
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || lives_ok(
+      $$select public.autorizar_descuento('a8800000-0000-4000-8000-000000000006', 20, 'Cliente frecuente')$$,
+      'Descuento de $20 registrado por el administrador en sesión: permitido');
+    v_res := v_res || throws_ok(
+      $$select public.autorizar_descuento('a8800000-0000-4000-8000-000000000006', 10, 'Otro más')$$,
+      '23505', null,
+      'Un segundo descuento para la misma cita: rechazado');
+    v_res := v_res || lives_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000006', '[{"method":"cash"}]')$$,
+      'El administrador cobra la cita con descuento (en el turno abierto de la barbería)');
+    v_res := v_res || throws_ok(
+      $$select public.autorizar_descuento('a8800000-0000-4000-8000-000000000001', 10, 'Tarde')$$,
+      '23514', null,
+      'Descuento de una cita ya cobrada: rechazado');
+    reset role;
+
+    -- =============================================================================
+    -- C. Importes guardados (como postgres) (28 pruebas)
+    -- =============================================================================
+    -- Cita 1: corte grande $170, barbero al 55 % → $93.50 → $94.
+    v_res := v_res || "is"((select status from appointments where id = 'a8800000-0000-4000-8000-000000000001'), 'paid',
+      'La cita cobrada pasa a paid');
+    v_res := v_res || "is"((select service_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000001'), 170::numeric,
+      'El precio del servicio se guarda en el cobro ($170)');
+    v_res := v_res || "is"((select commission_rate from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000001'), 55::numeric,
+      'Barbero: comisión al 55 %');
+    v_res := v_res || "is"((select commission_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000001'), 94::numeric,
+      'Comisión 55 % de $170 redondeada a pesos enteros: $94');
+    v_res := v_res || "is"((select charged_by from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000001'),
+      'a8100000-0000-4000-8000-000000000003'::uuid,
+      'El cobro guarda quién cobró');
+    v_res := v_res || "is"((select status from appointments where id = 'a8800000-0000-4000-8000-000000000002'), 'in_progress',
+      'La cita en curso sigue sin cobrar');
+
+    -- Cita 4: el dueño se lleva el 100 %.
+    v_res := v_res || "is"((select commission_rate from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000004'), 100::numeric,
+      'Dueño: comisión al 100 %');
+    v_res := v_res || "is"((select commission_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000004'), 170::numeric,
+      'Comisión 100 % del dueño: $170');
+
+    -- Cita 5: propina sin comisión.
+    v_res := v_res || "is"((select commission_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000005'), 55::numeric,
+      'Propina sin comisión: 55 % de $100 = $55 (no cuenta la propina)');
+    v_res := v_res || "is"((select total_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000005'), 130::numeric,
+      'Total con propina: $130');
+    v_res := v_res || "is"((select cash_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000005'), 0::numeric,
+      'La transferencia no entra al efectivo');
+
+    -- Cita 6: descuento del administrador. La comisión sigue sobre el precio (P9).
+    v_res := v_res || "is"((select discount_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000006'), 20::numeric,
+      'El cobro aplica el descuento autorizado ($20)');
+    v_res := v_res || "is"((select total_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000006'), 150::numeric,
+      'Total con descuento: $150');
+    v_res := v_res || "is"((select commission_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000006'), 94::numeric,
+      'Comisión sobre el precio sin descuento (P9): $94');
+    v_res := v_res || "is"((select cash_shift_id from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000006'),
+      'a8700000-0000-4000-8000-000000000001'::uuid,
+      'El cobro del administrador queda en el turno abierto');
+    v_res := v_res || "is"((select authorized_by from appointment_discounts where appointment_id = 'a8800000-0000-4000-8000-000000000006'),
+      'a8100000-0000-4000-8000-000000000001'::uuid,
+      'El descuento queda a nombre del administrador que lo autorizó');
+
+    -- Cita 7: tarjeta, cargo de $3 pagado en efectivo, sin comisión.
+    v_res := v_res || "is"((select card_fee from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000007'), 3::numeric,
+      'Cargo por tarjeta de $3 en el cobro con tarjeta');
+    v_res := v_res || "is"((select cash_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000007'), 3::numeric,
+      'El cargo por tarjeta pagado en efectivo entra al efectivo ($3)');
+    v_res := v_res || "is"((select commission_amount from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000007'), 94::numeric,
+      'El cargo por tarjeta no genera comisión ($94)');
+
+    -- Cita 8: pago mixto, dos cobros separados.
+    v_res := v_res || "is"((select count(*)::integer from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000008'), 2,
+      'Pago mixto: dos cobros separados');
+    v_res := v_res || "is"((select sum(commission_amount) from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000008'), 94::numeric,
+      'Pago mixto: la comisión total es la del precio completo ($94)');
+    v_res := v_res || "is"((select card_fee_method from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000008' and method = 'card'), 'card',
+      'Pago mixto: el cargo por tarjeta pagado con tarjeta no entra al efectivo');
+    v_res := v_res || "is"((select terminal_voucher from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000008' and method = 'card'), '000124',
+      'Pago mixto: el cobro con tarjeta guarda su número de recibo');
+
+    -- Cita 10: la cajera 2 cobró en el turno de la tienda, aunque no lo abrió.
+    v_res := v_res || "is"((select cash_shift_id from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000010'),
+      'a8700000-0000-4000-8000-000000000001'::uuid,
+      'El cobro de otra cajera queda en el turno abierto de la tienda');
+    v_res := v_res || "is"((select charged_by from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000010'),
+      'a8100000-0000-4000-8000-000000000004'::uuid,
+      'El cobro queda a nombre de la cajera que cobró');
+    v_res := v_res || throws_ok(
+      $$insert into appointment_payments (appointment_id, cash_shift_id, barber_id, method, service_amount, total_amount, commission_rate, commission_amount, charged_by)
+        values ('a8800000-0000-4000-8000-000000000009', 'a8700000-0000-4000-8000-000000000001', 'a8200000-0000-4000-8000-000000000001', 'card', 100, 100, 55, 55, 'a8100000-0000-4000-8000-000000000003')$$,
+      '23514', null,
+      'La base exige el recibo en un cobro con tarjeta (ni como postgres se guarda sin él)');
+
+    -- Los cobros no se editan ni se borran.
+    v_res := v_res || throws_ok(
+      $$update appointment_payments set tip_amount = 0 where appointment_id = 'a8800000-0000-4000-8000-000000000005'$$,
+      'P0001', null, 'Un cobro no se modifica (ni como postgres)');
+    v_res := v_res || throws_ok(
+      $$delete from appointment_payments where appointment_id = 'a8800000-0000-4000-8000-000000000005'$$,
+      'P0001', null, 'Un cobro no se borra (ni como postgres)');
+
+    -- =============================================================================
+    -- D. Cierre de turno (12 pruebas)
+    -- =============================================================================
+    -- Esperado = 500 de fondo + 170 (cita 1) + 170 (cita 4) + 0 (transferencia)
+    --          + 150 (cita 6) + 3 (cargo en efectivo, cita 7) + 110 (cita 8)
+    --          + 0 (cita 10, tarjeta) = 1103.
+    v_res := v_res || "is"(public.calcular_efectivo_esperado('a8700000-0000-4000-8000-000000000001'), 1103::numeric,
+      'Esperado = fondo inicial + cobros en efectivo + cargo por tarjeta pagado en efectivo ($1,103)');
+
+    -- El barbero no cierra turnos.
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select * from public.cerrar_turno('a8700000-0000-4000-8000-000000000001', 1103)$$,
+      '42501', null,
+      'El barbero no cierra el turno');
+    reset role;
+
+    -- La cajera 1 (la que abrió) intenta cerrar con $3 de faltante y sin nota.
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select * from public.cerrar_turno('a8700000-0000-4000-8000-000000000001', 1100)$$,
+      '23514', null,
+      'Cierre con diferencia y sin nota: rechazado');
+    v_res := v_res || throws_ok(
+      $$select * from public.cerrar_turno('a8700000-0000-4000-8000-000000000001', 1100.50, 'Con centavos')$$,
+      '23514', null,
+      'Efectivo contado con centavos: rechazado');
+    reset role;
+
+    -- La cajera 2 (no lo abrió) lo cierra con nota: permitido.
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || lives_ok(
+      $$select * from public.cerrar_turno('a8700000-0000-4000-8000-000000000001', 1100, 'Faltan $3 del cambio')$$,
+      'Otra cajera cierra el turno de la tienda, con diferencia y con nota: permitido');
+    reset role;
+
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select * from public.cerrar_turno('a8700000-0000-4000-8000-000000000001', 1103)$$,
+      '23514', 'Un turno cerrado no se modifica.',
+      'Cerrar otra vez un turno cerrado: rechazado');
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000009', '[{"method":"cash"}]')$$,
+      '23514', 'No hay un turno de caja abierto para registrar el cobro.',
+      'Sin turno abierto en la tienda, la cajera no cobra');
+    reset role;
+
+    -- El administrador tampoco cobra si no hay turno abierto.
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select public.cobrar_cita('a8800000-0000-4000-8000-000000000009', '[{"method":"cash"}]')$$,
+      '23514', 'No hay un turno de caja abierto para registrar el cobro.',
+      'Sin turno abierto en la tienda, el administrador no cobra');
+    reset role;
+
+    v_res := v_res || results_eq(
+      $$select status, expected_cash, counted_cash, cash_difference, closed_by
+        from cash_shifts where id = 'a8700000-0000-4000-8000-000000000001'$$,
+      $$values ('closed'::text, 1103::numeric(12,2), 1100::numeric(12,2), -3::numeric(12,2),
+                'a8100000-0000-4000-8000-000000000004'::uuid)$$,
+      'Turno cerrado: esperado $1,103, contado $1,100, diferencia −$3 y closed_by = la cajera que cerró');
+
+    v_res := v_res || throws_ok(
+      $$update cash_shifts set opening_float = 0 where id = 'a8700000-0000-4000-8000-000000000001'$$,
+      '23514', 'Un turno cerrado no se modifica.',
+      'Un turno cerrado no se edita (ni como postgres)');
+
+    -- Un solo turno abierto en toda la tienda.
+    insert into cash_shifts (id, daily_closing_id, cashier_id, shift_type, opening_float) values
+      ('a8700000-0000-4000-8000-000000000002', 'a8600000-0000-4000-8000-000000000002',
+       'a8100000-0000-4000-8000-000000000003', 'morning', 500);
+    v_res := v_res || throws_ok(
+      $$insert into cash_shifts (daily_closing_id, cashier_id, shift_type, opening_float)
+        values ('a8600000-0000-4000-8000-000000000002', 'a8100000-0000-4000-8000-000000000004', 'afternoon', 500)$$,
+      '23505', null,
+      'Con el turno de la tienda abierto, otra cajera no abre un segundo turno');
+    v_res := v_res || throws_ok(
+      $$delete from cash_shifts where id = 'a8700000-0000-4000-8000-000000000002'$$,
+      '42501', null,
+      'Un turno no se borra (ni como postgres)');
+
+    -- =============================================================================
+    -- E. Resumen del turno (0020): cajero en turno o administrador (6 pruebas)
+    -- =============================================================================
+    -- Sin turno abierto en la tienda (se cierra el turno 2 como postgres).
+    update cash_shifts set status = 'closed', closed_at = now()
+    where id = 'a8700000-0000-4000-8000-000000000002';
+
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select * from public.resumen_turno('a8700000-0000-4000-8000-000000000001')$$,
+      '42501', null,
+      'Cajero activo SIN turno abierto pide el resumen de un turno cerrado (conoce el id): rechazado');
+    reset role;
+
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || lives_ok(
+      $$select * from public.resumen_turno('a8700000-0000-4000-8000-000000000001')$$,
+      'El administrador ve el resumen sin turno abierto en la tienda');
+    reset role;
+
+    -- Se abre otra vez el turno de la tienda (lo abre la cajera 1).
+    insert into cash_shifts (id, daily_closing_id, cashier_id, shift_type, opening_float) values
+      ('a8700000-0000-4000-8000-000000000003', 'a8600000-0000-4000-8000-000000000002',
+       'a8100000-0000-4000-8000-000000000003', 'afternoon', 500);
+
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || lives_ok(
+      $$select * from public.resumen_turno('a8700000-0000-4000-8000-000000000001')$$,
+      'Cajero en turno (no abrió el turno de la tienda) ve el resumen de un turno cerrado');
+    v_res := v_res || "is"((select r.expected_cash from public.resumen_turno('a8700000-0000-4000-8000-000000000001') r), 1103::numeric,
+      'El resumen que ve el cajero en turno trae el esperado guardado ($1,103)');
+    reset role;
+
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || lives_ok(
+      $$select * from public.resumen_turno('a8700000-0000-4000-8000-000000000001')$$,
+      'El administrador ve el resumen con turno abierto en la tienda');
+    reset role;
+
+    perform set_config('request.jwt.claims',
+      '{"sub":"a8100000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+    set local role authenticated;
+    v_res := v_res || throws_ok(
+      $$select * from public.resumen_turno('a8700000-0000-4000-8000-000000000001')$$,
+      '42501', null,
+      'El barbero no ve el resumen del turno, aunque esté abierto el de la tienda');
+    reset role;
+
+    perform set_config('request.jwt.claims', '', true);
+
     v_res := v_res || array(select * from finish());
 
     -- Deshace TODO lo anterior (datos, rol, search_path). v_res se conserva.
@@ -2958,8 +3498,8 @@ begin
   into v_total, v_fallas
   from unnest(v_res) as r;
 
-  if v_fallas is not null or v_total <> 870 then
-    raise exception E'Pruebas: % ejecutadas de 870, % fallidas.\n%',
+  if v_fallas is not null or v_total <> 993 then
+    raise exception E'Pruebas: % ejecutadas de 993, % fallidas.\n%',
       v_total, coalesce(cardinality(v_fallas), 0), array_to_string(v_fallas, E'\n');
   end if;
 end;
@@ -2967,5 +3507,5 @@ $pruebas$;
 
 rollback;
 
--- Solo se llega aquí si las 870 pruebas pasaron.
-select 'OK: 870 pruebas pasaron (01 RLS: 278, 02 negocio: 21, 03 permisos: 128, 04 clientes y servicios: 52, 05 agenda: 159, 06 catálogo: 154, 07 usuarios: 78); no se guardó ningún dato.' as resultado;
+-- Solo se llega aquí si las 993 pruebas pasaron.
+select 'OK: 993 pruebas pasaron (01 RLS: 305, 02 negocio: 21, 03 permisos: 135, 04 clientes y servicios: 53, 05 agenda: 160, 06 catálogo: 157, 07 usuarios: 78, 08 cobro y turnos: 84); no se guardó ningún dato.' as resultado;

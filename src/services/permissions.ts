@@ -8,7 +8,7 @@ import { toAppError, type AppError } from "@/lib/utils/errors";
  *
  * IMPORTANTE: esto es solo una capa de experiencia (ocultar botones). La
  * barrera real está en la base de datos (RLS, privilegios y triggers de las
- * migraciones 0013 a 0018): aunque alguien llame a la API directamente, las
+ * migraciones 0013 a 0019): aunque alguien llame a la API directamente, las
  * mismas reglas se cumplen. Ver docs/seguridad.md.
  *
  * Las consultas usan el cliente con la clave publicable y la sesión del
@@ -36,7 +36,10 @@ export interface UserAccess {
   barberId: string | null;
   /** Rol cashier, con o sin turno abierto. */
   isCashier: boolean;
-  /** Rol cashier y un turno abierto a su nombre. */
+  /**
+   * Cajero en turno (0019): rol cashier activo y el turno de la tienda abierto,
+   * lo haya abierto él u otro cajero. Igual que private.is_cashier_on_shift.
+   */
   isCashierOnShift: boolean;
   /** Rol admin (hoy, el dueño). */
   isAdmin: boolean;
@@ -53,6 +56,16 @@ export interface UserAccess {
   /** Toda operación de caja exige turno abierto. */
   canOperateCash: boolean;
   canOpenShift: boolean;
+  /** Hay un turno de caja abierto en la tienda (uno solo, 0005/0019). */
+  shopShiftOpen: boolean;
+  /** Cobrar citas terminadas: cajero o administrador, con el turno de la tienda abierto (0019). */
+  canChargeAppointments: boolean;
+  /** Cerrar el turno de la tienda: cualquier cajero o el administrador (0019). */
+  canCloseShift: boolean;
+  /** Registrar el descuento de una cita: solo el administrador con su sesión (0019). */
+  canAuthorizeDiscounts: boolean;
+  /** Pantalla de caja: los cajeros (abren, ven y cierran el turno de la tienda) y el administrador. */
+  canUseCashRegister: boolean;
   /** Buscar clientes: barbero, cajero (con o sin turno), administrador (0016) o encargado (0017). */
   canViewCustomers: boolean;
   /** Dar de alta clientes: los mismos, menos el encargado (0016). */
@@ -90,7 +103,7 @@ export function customerDenialReason(
   }
   if (action === "edit" && !access.canEditCustomers) {
     return access.isCashier
-      ? "Para editar clientes necesitas un turno abierto."
+      ? "Para editar clientes, el turno de caja de la tienda debe estar abierto."
       : "Solo el cajero en turno y el administrador editan clientes.";
   }
   return null;
@@ -103,6 +116,7 @@ export interface AppModule {
 
 const MODULES: ReadonlyArray<AppModule & { allowed: (access: UserAccess) => boolean }> = [
   { href: "/agenda", label: "Agenda", allowed: (a) => a.canViewAgenda },
+  { href: "/caja", label: "Caja", allowed: (a) => a.canUseCashRegister },
   { href: "/clientes", label: "Clientes", allowed: (a) => a.canViewCustomers },
   { href: "/servicios", label: "Servicios", allowed: (a) => a.canViewServices },
   { href: "/catalogo", label: "Catálogo", allowed: (a) => a.canManageCatalog },
@@ -135,22 +149,19 @@ function rowsOf(data: unknown): Record<string, unknown>[] {
 export async function getUserAccess(userId: string): Promise<UserAccessResult> {
   try {
     const supabase = await createClient();
-    const [profile, roles, profileRoles, barber, openShift] = await Promise.all([
+    const [profile, roles, profileRoles, barber, shopShift] = await Promise.all([
       supabase.from("profiles").select("is_active").eq("id", userId).limit(1),
       supabase.from("roles").select("id, code"),
       // "*" y no "role_id, is_active": así funciona con o sin la columna is_active (0018).
       supabase.from("profile_roles").select("*").eq("profile_id", userId),
       supabase.from("barbers").select("id").eq("profile_id", userId).eq("is_active", true).limit(1),
-      supabase
-        .from("cash_shifts")
-        .select("id")
-        .eq("cashier_id", userId)
-        .eq("status", "open")
-        .limit(1),
+      // El turno de la tienda (uno solo). RLS deja verlo a cualquier cajero
+      // activo y al administrador (0013 y 0019); al barbero no le hace falta.
+      supabase.from("cash_shifts").select("id").eq("status", "open").limit(1),
     ]);
 
     const failed =
-      profile.error ?? roles.error ?? profileRoles.error ?? barber.error ?? openShift.error;
+      profile.error ?? roles.error ?? profileRoles.error ?? barber.error ?? shopShift.error;
     if (failed) {
       const error = toAppError(failed);
       console.error(`[permisos] No se pudieron leer los permisos: ${error.technicalMessage}`);
@@ -172,7 +183,8 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
     const barberId = hasRole("barber") && typeof ownBarberId === "string" ? ownBarberId : null;
     const isBarber = barberId !== null;
     const isCashier = hasRole("cashier");
-    const isCashierOnShift = isCashier && rowsOf(openShift.data).length > 0;
+    const shopShiftOpen = rowsOf(shopShift.data).length > 0;
+    const isCashierOnShift = isCashier && shopShiftOpen;
     const isAdmin = hasRole("admin");
     const isManager = hasRole("manager");
     const isStaff = isBarber || isCashierOnShift || isAdmin;
@@ -193,7 +205,13 @@ export async function getUserAccess(userId: string): Promise<UserAccessResult> {
         canModifyAppointments: isCashierOnShift || isAdmin,
         canCancelOwnAppointments: isBarber,
         canOperateCash: isCashierOnShift,
-        canOpenShift: isCashier && !isCashierOnShift,
+        // Un solo turno abierto en la tienda: se abre solo si no hay otro.
+        canOpenShift: isCashier && !shopShiftOpen,
+        shopShiftOpen,
+        canChargeAppointments: isCashierOnShift || (isAdmin && shopShiftOpen),
+        canCloseShift: isCashier || isAdmin,
+        canAuthorizeDiscounts: isAdmin,
+        canUseCashRegister: isCashier || isAdmin,
         canViewCustomers: isStaff || isCashier || isManager,
         canCreateCustomers: isStaff || isCashier,
         canEditCustomers: isCashierOnShift || isAdmin,

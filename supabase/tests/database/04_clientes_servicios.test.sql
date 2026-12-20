@@ -19,11 +19,15 @@
 -- que carga 0014 (ids 30000000-…-01 y -02). Todo se deshace con ROLLBACK.
 -- Ejecutar con:  supabase test db
 -- En el SQL Editor: supabase/scripts/sql_editor_pruebas.sql (mismas pruebas).
+--
+-- "Cajero en turno" (desde 0019): cualquier cajero activo mientras el turno de
+-- la tienda está abierto, lo haya abierto él u otro. Las pruebas de "cajero sin
+-- turno" cierran antes el turno de la tienda (en su preparar).
 -- =============================================================================
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(52);
+select plan(53);
 
 -- -----------------------------------------------------------------------------
 -- Datos de la prueba (como postgres)
@@ -178,7 +182,7 @@ select throws_ok($$select * from public.services$$, '42501', null,
 reset role;
 
 -- =============================================================================
--- C. Con sesión, por rol (41 pruebas)
+-- C. Con sesión, por rol (42 pruebas)
 -- =============================================================================
 select pg_temp.probar(
   c.descripcion,
@@ -209,9 +213,9 @@ from (values
   (4, 'admin', 'Alta válida: administrador (sin rol de barbero) registra un cliente',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Nuevo Admin', '5550199414', 'd1000000-0000-4000-8000-000000000006')$q$,
    'ok', null, null),
-  (5, 'cajera2', 'Cajero SIN turno registra un cliente a su nombre: permitido (0016)',
+  (5, 'cajera2', 'Cajero sin turno abierto en la tienda registra un cliente a su nombre: permitido (0016)',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Turno', '5550199415', 'd1000000-0000-4000-8000-000000000004')$q$,
-   'ok', null,
+   'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$,
    $q$select created_by = 'd1000000-0000-4000-8000-000000000004' from customers where phone = '5550199415'$q$),
   (6, 'sinrol', 'Usuario sin rol registra un cliente: rechazado',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Sin Rol', '5550199416', 'd1000000-0000-4000-8000-000000000005')$q$,
@@ -255,9 +259,9 @@ from (values
   (16, 'admin', 'Administrador (sin rol de barbero) edita un cliente: permitido',
    $q$update customers set notes = 'Editado por admin' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
    'ok', null, null),
-  (17, 'cajera2', 'Cajero SIN turno edita un cliente: rechazado',
+  (17, 'cajera2', 'Cajero sin turno abierto en la tienda edita un cliente: rechazado',
    $q$update customers set full_name = 'Cambiado sin turno' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (18, 'sinrol', 'Usuario sin rol edita un cliente: rechazado',
    $q$update customers set full_name = 'Cambiado sin rol' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
    '0 filas', null, null),
@@ -282,9 +286,9 @@ from (values
   (23, 'admin', 'Administrador consulta clientes: permitido',
    $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
    'ok', null, null),
-  (24, 'cajera2', 'Cajero SIN turno consulta clientes: permitido (0016)',
+  (24, 'cajera2', 'Cajero sin turno abierto en la tienda consulta clientes: permitido (0016)',
    $q$select * from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
-   'ok', null, null),
+   'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (25, 'sinrol', 'Usuario sin rol consulta clientes: no ve ninguno',
    $q$select * from customers$q$,
    '0 filas', null, null),
@@ -306,9 +310,9 @@ from (values
   (30, 'admin', 'Administrador lee el catálogo de servicios: permitido',
    $q$select * from services where id in ('30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002')$q$,
    'ok', null, null),
-  (31, 'cajera2', 'Cajero SIN turno lee el catálogo de servicios: permitido (0017)',
+  (31, 'cajera2', 'Cajero sin turno abierto en la tienda lee el catálogo de servicios: permitido (0017)',
    $q$select * from services$q$,
-   'ok', null, null),
+   'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (32, 'sinrol', 'Usuario sin rol lee servicios: no ve ninguno',
    $q$select * from services$q$,
    '0 filas', null, null),
@@ -328,21 +332,24 @@ from (values
   -- Cajero sin turno: alta y búsqueda (0016). Registrar, consultar y editar ya
   -- están arriba (5, 24 y 17).
   -- ---------------------------------------------------------------------------
-  (37, 'cajera2', 'Cajero SIN turno registra un teléfono duplicado: rechazado',
+  (37, 'cajera2', 'Cajero sin turno abierto en la tienda registra un teléfono duplicado: rechazado',
    $q$insert into customers (full_name, phone, created_by) values ('Otro Cliente', '5550199401', 'd1000000-0000-4000-8000-000000000004')$q$,
-   '23505', null, null),
-  (38, 'cajera2', 'Cajero SIN turno busca por teléfono: encuentra al cliente',
+   '23505', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (38, 'cajera2', 'Cajero sin turno abierto en la tienda busca por teléfono: encuentra al cliente',
    $q$select * from customers where phone like '5550199401%'$q$,
-   'ok', null, null),
-  (39, 'cajera2', 'Cajero SIN turno registra a nombre de otra persona: rechazado',
+   'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (39, 'cajera2', 'Cajero sin turno abierto en la tienda registra a nombre de otra persona: rechazado',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Ajeno', '5550199418', 'd1000000-0000-4000-8000-000000000003')$q$,
-   '42501', null, null),
-  (40, 'cajera2', 'Cajero SIN turno borra un cliente: rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (40, 'cajera2', 'Cajero sin turno abierto en la tienda borra un cliente: rechazado',
    $q$delete from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$,
-   '42501', null, null),
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (41, 'cajera2', 'Cajero con el perfil inactivo registra un cliente: rechazado',
    $q$insert into customers (full_name, phone, created_by) values ('Cliente Inactivo', '5550199419', 'd1000000-0000-4000-8000-000000000004')$q$,
-   '42501', $q$update profiles set is_active = false where id = 'd1000000-0000-4000-8000-000000000004'$q$, null)
+   '42501', $q$update profiles set is_active = false where id = 'd1000000-0000-4000-8000-000000000004'$q$, null),
+  (42, 'cajera2', 'Cajero que no abrió el turno edita un cliente con el turno de la tienda abierto: permitido (0019)',
+   $q$update customers set full_name = 'Cambiado por la cajera 2' where id = 'd4000000-0000-4000-8000-000000000001'$q$,
+   'ok', null, $q$select full_name = 'Cambiado por la cajera 2' from customers where id = 'd4000000-0000-4000-8000-000000000001'$q$)
 ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
 order by c.n;
 -- @cuerpo-fin 04_clientes_servicios
