@@ -16,11 +16,15 @@
 -- Datos propios (ids f…, abril de 2027, correos @example.com); no depende de
 -- seed.sql. Ejecutar con:  supabase test db
 -- En el SQL Editor: supabase/scripts/sql_editor_pruebas.sql (mismas pruebas).
+--
+-- "Cajero en turno" (desde 0019): cualquier cajero activo mientras el turno de
+-- la tienda está abierto, lo haya abierto él u otro. Las pruebas de "cajero sin
+-- turno" cierran antes el turno de la tienda (en su preparar).
 -- =============================================================================
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(128);
+select plan(135);
 
 -- -----------------------------------------------------------------------------
 -- Datos de la prueba (como postgres)
@@ -277,9 +281,9 @@ select * from (values
   (22, 'cajera1', '5d. Cajero en turno cambia quién creó una cita: rechazado',
    $q$update appointments set created_by = 'f1000000-0000-4000-8000-000000000004' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
    '42501', null, null),
-  (23, 'cajera2', 'Cajero SIN turno activo modifica una cita: rechazado',
+  (23, 'cajera2', 'Cajero sin turno abierto en la tienda modifica una cita: rechazado',
    $q$update appointments set scheduled_at = scheduled_at + interval '1 hour' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (24, 'sinrol', 'Usuario sin rol no ve ninguna cita',
    $q$select * from appointments$q$,
    '0 filas', null, null),
@@ -289,18 +293,18 @@ select * from (values
   -- ===========================================================================
   -- C. Caja (prueba obligatoria 6)
   -- ===========================================================================
-  (26, 'cajera2', '6. Cajero sin turno activo opera caja (registra un gasto en el turno abierto de otra): rechazado',
+  (26, 'cajera2', '6. Cajero sin turno abierto en la tienda registra un gasto en el turno (ya cerrado) de otra: rechazado',
    $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000002', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000005')$q$,
-   '42501', null, null),
-  (27, 'cajera2', '6b. Cajero sin turno activo opera caja (registra un gasto en su turno ya cerrado): rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (27, 'cajera2', '6b. Cajero sin turno abierto en la tienda opera caja (registra un gasto en su turno ya cerrado): rechazado',
    $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000001', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000005')$q$,
-   '42501', null, null),
-  (28, 'cajera2', '6c. Cajero sin turno activo crea un ticket: rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (28, 'cajera2', '6c. Cajero sin turno abierto en la tienda crea un ticket: rechazado',
    $q$insert into sales (cash_shift_id, created_by) values ('f7000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000005')$q$,
-   '42501', null, null),
-  (29, 'cajera2', '6d. Cajero sin turno activo actualiza el cuadre del día: rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (29, 'cajera2', '6d. Cajero sin turno abierto en la tienda actualiza el cuadre del día: rechazado',
    $q$update daily_closings set counted_cash = 0 where id = 'f6000000-0000-4000-8000-000000000002'$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (30, 'barbero1', '6e. Barbero (sin rol de cajero) opera caja: rechazado',
    $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000002', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000002')$q$,
    '42501', null, null),
@@ -316,12 +320,12 @@ select * from (values
   (34, 'cajera1', 'Control: cajero en turno crea un ticket en su turno: permitido',
    $q$insert into sales (cash_shift_id, created_by) values ('f7000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000004')$q$,
    'ok', null, null),
-  (35, 'cajera1', 'Cajero en turno cambia el fondo inicial de su turno: rechazado (solo puede cerrarlo)',
+  (35, 'cajera1', 'Cajero en turno cambia el fondo inicial de su turno: rechazado',
    $q$update cash_shifts set opening_float = 0 where id = 'f7000000-0000-4000-8000-000000000002'$q$,
    '42501', null, null),
-  (36, 'cajera1', 'Control: cajero en turno cierra su turno: permitido',
+  (36, 'cajera1', 'Cajero en turno cierra su turno con UPDATE directo: rechazado (solo con cerrar_turno, 0019)',
    $q$update cash_shifts set status = 'closed', closed_at = now() where id = 'f7000000-0000-4000-8000-000000000002'$q$,
-   'ok', null, null),
+   '42501', null, null),
   (37, 'cajera1', 'Ningún rol escribe comisiones directamente (cajero en turno): rechazado',
    $q$insert into commissions (sale_item_id, base_amount, commission_rate, amount, earned_at) values ('fb000000-0000-4000-8000-000000000001', 150, 55, 83, now())$q$,
    '42501', null, null),
@@ -391,12 +395,33 @@ select * from (values
   (54, 'cajera1', 'P32: cajero en turno registra una anulación a nombre de otra persona: rechazado',
    $q$update sales set status = 'voided', voided_at = now(), voided_by = 'f1000000-0000-4000-8000-000000000001', void_reason = 'Prueba' where id = 'fa000000-0000-4000-8000-000000000002'$q$,
    '42501', null, null),
-  (55, 'cajera2', 'P32: cajero sin turno anula un ticket: rechazado',
+  (55, 'cajera2', 'P32: cajero sin turno abierto en la tienda anula un ticket: rechazado',
    $q$update sales set status = 'voided', voided_at = now(), voided_by = 'f1000000-0000-4000-8000-000000000005', void_reason = 'Prueba' where id = 'fa000000-0000-4000-8000-000000000002'$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (56, 'sinrol', 'Usuario sin rol solo ve su propio perfil (no ve los de otros)',
    $q$select * from profiles where id <> 'f1000000-0000-4000-8000-000000000006'$q$,
-   '0 filas', null, null)
+   '0 filas', null, null),
+  (57, 'cajera2', 'Cajero activo que NO abrió el turno ve la agenda con el turno de la tienda abierto (0019)',
+   $q$select * from appointments where id = 'f8000000-0000-4000-8000-000000000002'$q$,
+   'ok', null, null),
+  (58, 'cajera2', 'Cajero activo que NO abrió el turno, sin turno abierto en la tienda: no ve la agenda (0019)',
+   $q$select * from appointments$q$,
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (59, 'cajera1', 'El cajero que abrió el turno, ya cerrado y sin otro abierto: no ve la agenda (0019)',
+   $q$select * from appointments$q$,
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (60, 'cajera2', 'Cajero que no abrió el turno modifica una cita con el turno de la tienda abierto: permitido, queda a su nombre',
+   $q$update appointments set scheduled_at = scheduled_at + interval '3 hours', ends_at = ends_at + interval '3 hours' where id = 'f8000000-0000-4000-8000-000000000002'$q$,
+   'ok', null, $q$select updated_by = 'f1000000-0000-4000-8000-000000000005' from appointments where id = 'f8000000-0000-4000-8000-000000000002'$q$),
+  (61, 'cajera2', 'Cajero que no abrió el turno registra un gasto en el turno de la tienda, a su nombre: permitido',
+   $q$insert into cash_movements (cash_shift_id, movement_type, amount, description, created_by) values ('f7000000-0000-4000-8000-000000000002', 'expense', 10, 'Gasto', 'f1000000-0000-4000-8000-000000000005')$q$,
+   'ok', null, null),
+  (62, 'cajera2', 'Cajero que no abrió el turno actualiza el cuadre del día del turno de la tienda: permitido',
+   $q$update daily_closings set counted_cash = 0 where id = 'f6000000-0000-4000-8000-000000000002'$q$,
+   'ok', null, null),
+  (63, 'cajera2', 'P32: cajero que no abrió el turno registra la anulación de un ticket del turno de la tienda a su nombre: permitido',
+   $q$update sales set status = 'voided', voided_at = now(), voided_by = 'f1000000-0000-4000-8000-000000000005', void_reason = 'Prueba' where id = 'fa000000-0000-4000-8000-000000000002'$q$,
+   'ok', null, null)
 ) as t(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
 
 -- =============================================================================
@@ -442,7 +467,7 @@ from (values
   ( 8, 'appointments',         'notes',              '0 filas', '0 filas', '42501'),
   ( 9, 'appointment_services', 'quoted_price',       '0 filas', '0 filas', '0 filas'),
   (10, 'daily_closings',       'notes',              '0 filas', '0 filas', '42501'),
-  (11, 'cash_shifts',          'status',             '0 filas', '0 filas', '42501'),
+  (11, 'cash_shifts',          'status',             '0 filas', '42501',   '42501'),
   (12, 'shift_handoffs',       'verification_notes', '0 filas', '0 filas', '42501'),
   (13, 'cash_movements',       'id',                 '0 filas', '42501',   '42501'),
   (14, 'sales',                'status',             '0 filas', '0 filas', '42501'),

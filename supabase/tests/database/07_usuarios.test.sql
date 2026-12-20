@@ -228,7 +228,7 @@ select "is"(
   (select string_agg(p.proname::text, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'create_appointment, list_appointment_cancellers, list_barber_names, list_users, set_user_active, set_user_roles, update_appointment',
+  'abrir_turno, autorizar_descuento, cerrar_turno, cobrar_cita, create_appointment, list_appointment_cancellers, list_barber_names, list_users, resumen_turno, set_user_active, set_user_roles, update_appointment',
   'authenticated no puede ejecutar ninguna otra función de public');
 
 select ok(

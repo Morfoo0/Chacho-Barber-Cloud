@@ -20,11 +20,15 @@
 -- 0017 y de los dos cortes de 0014. Todo se deshace con ROLLBACK.
 -- Ejecutar con:  supabase test db
 -- En el SQL Editor: supabase/scripts/sql_editor_pruebas.sql (mismas pruebas).
+--
+-- "Cajero en turno" (desde 0019): cualquier cajero activo mientras el turno de
+-- la tienda está abierto, lo haya abierto él u otro. Las pruebas de "cajero sin
+-- turno" cierran antes el turno de la tienda (en su preparar).
 -- =============================================================================
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(154);
+select plan(157);
 
 -- -----------------------------------------------------------------------------
 -- Datos de la prueba (como postgres)
@@ -166,7 +170,7 @@ $$;
 
 -- @cuerpo-inicio 06_catalogo
 -- =============================================================================
--- A. Restricciones de secciones, servicios, clientes y motivos (26 pruebas)
+-- A. Restricciones de secciones, servicios, clientes y motivos (27 pruebas)
 -- =============================================================================
 select "is"(
   (select string_agg(v.name, ', ' order by v.name) from services v join service_sections s on s.id = v.section_id
@@ -257,7 +261,12 @@ select "is"(
   'insert',
   'Los motivos de cancelación quedan en la bitácora');
 
--- Con solo dos activos, se desactivan uno tras otro.
+-- Con solo dos activos, se desactivan uno tras otro. Antes se guarda qué motivos
+-- estaban activos (los reales de 0017 y los de esta prueba) para dejarlos igual
+-- al terminar: si no, las secciones siguientes del mismo script (07, 08)
+-- encontrarían los motivos reales inactivos.
+create temp table cbc_motivos_activos_06 on commit drop as
+  select id from cancellation_reasons where is_active;
 update cancellation_reasons set is_active = (id in ('b3200000-0000-4000-8000-000000000001', 'b3200000-0000-4000-8000-000000000002'));
 
 select lives_ok(
@@ -281,10 +290,17 @@ select lives_ok(
   $$update cancellation_reasons set name = 'Inactivo renombrado (06)' where id = 'b3200000-0000-4000-8000-000000000001'$$,
   'Corregir un motivo inactivo mientras quede otro activo: permitido');
 
-update cancellation_reasons set is_active = true, name = 'Motivo de prueba (06)' where id = 'b3200000-0000-4000-8000-000000000001';
+-- Restaura los motivos activos de antes de la prueba y el nombre del motivo propio.
+update cancellation_reasons set name = 'Motivo de prueba (06)' where id = 'b3200000-0000-4000-8000-000000000001';
+update cancellation_reasons set is_active = (id in (select id from cbc_motivos_activos_06));
+select ok(
+  (select array_agg(id order by id) from cancellation_reasons where is_active)
+  = (select array_agg(id order by id) from cbc_motivos_activos_06),
+  'Al terminar, los motivos activos quedan como antes de la prueba (los reales de 0017 siguen activos)');
+drop table cbc_motivos_activos_06;
 
 -- =============================================================================
--- B. Con sesión, por rol (128 pruebas)
+-- B. Con sesión, por rol (130 pruebas)
 -- =============================================================================
 select pg_temp.probar(
   c.descripcion,
@@ -373,21 +389,21 @@ from (values
   (21, 'cajera1', 'Cajero en turno cambia un precio: rechazado',
    $q$update services set price = 150 where id = 'b3000000-0000-4000-8000-000000000001'$q$,
    '0 filas', null, null),
-  (22, 'cajera2', 'Cajero SIN turno lee las secciones: permitido',
+  (22, 'cajera2', 'Cajero sin turno abierto en la tienda lee las secciones: permitido',
    $q$select * from service_sections$q$,
-   'ok', null, null),
-  (23, 'cajera2', 'Cajero SIN turno crea una sección: rechazado',
+   'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (23, 'cajera2', 'Cajero sin turno abierto en la tienda crea una sección: rechazado',
    $q$insert into service_sections (name, sort_order) values ('Faciales (06)', 60)$q$,
-   '42501', null, null),
-  (24, 'cajera2', 'Cajero SIN turno modifica una sección: rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (24, 'cajera2', 'Cajero sin turno abierto en la tienda modifica una sección: rechazado',
    $q$update service_sections set name = 'Cambiada (06)' where id = 'b3100000-0000-4000-8000-000000000001'$q$,
-   '0 filas', null, null),
-  (25, 'cajera2', 'Cajero SIN turno crea un servicio: rechazado',
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (25, 'cajera2', 'Cajero sin turno abierto en la tienda crea un servicio: rechazado',
    $q$insert into services (name, price, duration_minutes, section_id) values ('Cejas (06)', 80, 15, 'b3100000-0000-4000-8000-000000000001')$q$,
-   '42501', null, null),
-  (26, 'cajera2', 'Cajero SIN turno cambia un precio: rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (26, 'cajera2', 'Cajero sin turno abierto en la tienda cambia un precio: rechazado',
    $q$update services set price = 150 where id = 'b3000000-0000-4000-8000-000000000001'$q$,
-   '0 filas', null, null),
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (27, 'barbero1', 'Barbero lee las secciones: permitido',
    $q$select * from service_sections$q$,
    'ok', null, null),
@@ -523,9 +539,9 @@ from (values
   (68, 'cajera1', 'Cajero en turno deja a un cliente sin apellido: rechazado',
    $q$update customers set full_name = 'Ana' where id = 'b4000000-0000-4000-8000-000000000001'$q$,
    '23514', null, null),
-  (69, 'cajera2', 'Cajero SIN turno registra un cliente sin apellido: rechazado',
+  (69, 'cajera2', 'Cajero sin turno abierto en la tienda registra un cliente sin apellido: rechazado',
    $q$insert into customers (full_name, phone, created_by) values ('Ana', '5550199622', 'b1000000-0000-4000-8000-000000000004')$q$,
-   '23514', null, null),
+   '23514', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   -- ---------------------------------------------------------------------------
   -- Encargado: cuentas, roles y caja siguen cerrados
   -- ---------------------------------------------------------------------------
@@ -610,21 +626,21 @@ from (values
   (95, 'cajera1', 'Cajero en turno borra un motivo: rechazado',
    $q$delete from cancellation_reasons where id = 'b3200000-0000-4000-8000-000000000002'$q$,
    '42501', null, null),
-  (96, 'cajera2', 'Cajero SIN turno lee los motivos de cancelación: permitido',
+  (96, 'cajera2', 'Cajero sin turno abierto en la tienda lee los motivos de cancelación: permitido',
    $q$select * from cancellation_reasons$q$,
-   'ok', null, null),
-  (97, 'cajera2', 'Cajero SIN turno crea un motivo: rechazado',
+   'ok', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (97, 'cajera2', 'Cajero sin turno abierto en la tienda crea un motivo: rechazado',
    $q$insert into cancellation_reasons (code, name, sort_order) values ('prueba_06_c', 'Motivo nuevo (06)', 95)$q$,
-   '42501', null, null),
-  (98, 'cajera2', 'Cajero SIN turno edita un motivo: rechazado',
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (98, 'cajera2', 'Cajero sin turno abierto en la tienda edita un motivo: rechazado',
    $q$update cancellation_reasons set name = 'Cambiado (06)', sort_order = 96 where id = 'b3200000-0000-4000-8000-000000000001'$q$,
-   '0 filas', null, null),
-  (99, 'cajera2', 'Cajero SIN turno desactiva un motivo: rechazado',
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (99, 'cajera2', 'Cajero sin turno abierto en la tienda desactiva un motivo: rechazado',
    $q$update cancellation_reasons set is_active = false where id = 'b3200000-0000-4000-8000-000000000001'$q$,
-   '0 filas', null, null),
-  (100, 'cajera2', 'Cajero SIN turno borra un motivo: rechazado',
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (100, 'cajera2', 'Cajero sin turno abierto en la tienda borra un motivo: rechazado',
    $q$delete from cancellation_reasons where id = 'b3200000-0000-4000-8000-000000000002'$q$,
-   '42501', null, null),
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (101, 'barbero1', 'Barbero lee los motivos de cancelación: permitido',
    $q$select * from cancellation_reasons$q$,
    'ok', null, null),
@@ -682,9 +698,9 @@ from (values
   (118, 'encbarbero', 'Encargado y barbero lee en barbers los porcentajes de los demás: no ve ninguno',
    $q$select commission_rate from barbers where id <> 'b2000000-0000-4000-8000-000000000003'$q$,
    '0 filas', null, null),
-  (119, 'cajera2', 'Cajero SIN turno pide los nombres de los barberos: rechazado',
+  (119, 'cajera2', 'Cajero sin turno abierto en la tienda pide los nombres de los barberos: rechazado',
    $q$select * from public.list_barber_names()$q$,
-   '42501', null, null),
+   '42501', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
   (120, 'sinrol', 'Usuario sin rol pide los nombres de los barberos: rechazado',
    $q$select * from public.list_barber_names()$q$,
    '42501', null, null),
@@ -712,9 +728,15 @@ from (values
   (127, 'cajera1', 'Cajero en turno lee los porcentajes de comisión de los barberos (pago semanal): permitido',
    $q$select commission_rate from barbers where id = 'b2000000-0000-4000-8000-000000000002' and commission_rate = 55$q$,
    'ok', null, null),
-  (128, 'cajera2', 'Cajero SIN turno lee los porcentajes de comisión: no ve ninguno',
+  (128, 'cajera2', 'Cajero sin turno abierto en la tienda lee los porcentajes de comisión: no ve ninguno',
    $q$select commission_rate from barbers$q$,
-   '0 filas', null, null)
+   '0 filas', $q$update cash_shifts set status = 'closed', closed_at = now() where status = 'open'$q$, null),
+  (129, 'cajera2', 'Cajero que no abrió el turno pide los nombres de los barberos con el turno de la tienda abierto: permitido (0019)',
+   $q$select * from public.list_barber_names() b where b.barber_id = 'b2000000-0000-4000-8000-000000000002'$q$,
+   'ok', null, null),
+  (130, 'cajera2', 'Cajero que no abrió el turno lee los porcentajes de comisión con el turno de la tienda abierto: permitido (0019)',
+   $q$select commission_rate from barbers where id = 'b2000000-0000-4000-8000-000000000002' and commission_rate = 55$q$,
+   'ok', null, null)
 ) as c(n, usuario, descripcion, sentencia, esperado, preparar, verificar)
 order by c.n;
 -- @cuerpo-fin 06_catalogo
